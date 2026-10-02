@@ -73,6 +73,11 @@ MODULE Rosenbrock_Mod
   INTEGER, ALLOCATABLE :: LU_Perm(:), LU_Perm_ValPtr(:), w_InvColInd(:,:,:), &
                         & bPermu(:), bInvPermu(:), bPtr(:)
 
+  ! Backward error of the stage-1 solve, classic (one droplet class) path.
+  REAL(dp) :: max_lu_relres = 0.0_dp
+  INTEGER  :: n_lu_relres = 0
+  REAL(dp), ALLOCATABLE :: lu_rhs_stage1(:)
+
   CONTAINS
   !
 
@@ -102,6 +107,7 @@ MODULE Rosenbrock_Mod
 
     !
     INTEGER :: iStg
+    REAL(dp) :: relres
 
     ALLOCATE(rhs(nDIM2))
     IF (.NOT. ALLOCATED(saveRate)) ALLOCATE(saveRate(nreac2))
@@ -130,6 +136,11 @@ MODULE Rosenbrock_Mod
 
       END IF
 
+      IF ( iStg == 1 .AND. nDropletClasses == 1 .AND. Miter%m == nDIM2 ) THEN
+        IF ( .NOT. ALLOCATED(lu_rhs_stage1) ) ALLOCATE(lu_rhs_stage1(nDIM2))
+        lu_rhs_stage1 = rhs
+      END IF
+
       CALL Start_Timer(timerStart)
       IF (nDropletClasses>1) THEN
         CALL SolveSparse_ValPtr( LU_Miter, rhs, bPermu, bInvPermu, bPtr)
@@ -140,6 +151,13 @@ MODULE Rosenbrock_Mod
 
       ! write to k(:,iStg)
       CALL Assign_Interstitial_State(k, rhs, iStg)
+
+      ! Miter is still I - h*gamma*J; the solve overwrites rhs, so the copy is the true right-hand side.
+      IF ( iStg == 1 .AND. ALLOCATED(lu_rhs_stage1) ) THEN
+        relres = NORM2( Miter * k(:,1) - lu_rhs_stage1 ) / MAX( NORM2(lu_rhs_stage1) , TINY(1.0_dp) )
+        n_lu_relres = n_lu_relres + 1
+        IF ( relres > max_lu_relres ) max_lu_relres = relres
+      END IF
 
     END DO  LOOP_n_STAGES
 
@@ -387,11 +405,9 @@ MODULE Rosenbrock_Mod
     ierr(1,1) = MAXLOC( e_n , 1 )           ! max error component
     !
     IF ( Error_Est == 2 ) THEN
-      !err = SUM( e_n*e_n ) 
-      !err = SQRT(err) / rNspc
-
-      err = SUM( e_n*e_n ) * rNspc   ! euclid norm
-      !err = SQRT(SUM( e_n*e_n ) * rNspc)  ! euclid norm
+      ! RMS. The controller tests err <= 1 and steps with err**pow, so the
+      ! square of this norm would double the exponent.
+      err = SQRT( SUM( e_n*e_n ) * rNspc )
     ELSE
       err = MAXVAL( e_n )     ! maximum norm
     END IF
@@ -542,7 +558,7 @@ MODULE Rosenbrock_Mod
 
     IF (.NOT. ALLOCATED(ROS%useOldRate)) THEN
       ALLOCATE(ROS%useOldRate(ROS%nStage))
-      ROS%useOldRate(ROS%nStage) = .FALSE.
+      ROS%useOldRate = .FALSE.
     END IF
   END SUBROUTINE SetRosenbrockMethod
   !
@@ -570,7 +586,7 @@ MODULE Rosenbrock_Mod
     !-------------------------------------------------
     !
     ! Temp vars:
-    REAL(dp) :: tdel, rh, absh
+    REAL(dp) :: delta, rh, absh
     REAL(dp), DIMENSION(nDIM2) :: Y
     REAL(dp), DIMENSION(nspc2) :: wt, DfDt, Tmp, f0, f1, zeros, Emiss
     REAL(dp), DIMENSION(nreac2)   :: dkdT_over_k
@@ -600,12 +616,14 @@ MODULE Rosenbrock_Mod
 
     !---- Compute Y''(t) and a better initial step size
     h = absh
-    tdel  = t + MIN( SQRT(eps) * MAX( ABS(t) , ABS(t+h) ) , absh )
+    ! Increment of the df/dt difference. At t /= 0 this used to be t+increment,
+    ! so both the sample time and the divisor were wrong. At t = 0 the two agree.
+    delta = MIN( SQRT(eps) * MAX( ABS(t) , ABS(t+h) ) , absh )
 
     IF (combustion) THEN
       CALL ReactionRates( Y , Rate , dkdT_over_k )
     ELSE
-      CALL ReactionRates( t+tdel , Y , Rate)
+      CALL ReactionRates( t+delta , Y , Rate)
     END IF
 
     CALL UpdateEmission(Emiss,Y)
@@ -616,7 +634,7 @@ MODULE Rosenbrock_Mod
     ! DfDt : total derivative of f w.r.t. t
     ! = df/dt (following line) + df/dc * dc/dt 
     !                            = Jac * dc/dt = Jac * f
-    DfDt = ( f1 - f0 ) / tdel
+    DfDt = ( f1 - f0 ) / delta
 
     !tmp  = Jac * f0 
     tmp  = MATMUL_nD(Jac, f0) 

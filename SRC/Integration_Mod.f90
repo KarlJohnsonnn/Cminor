@@ -28,7 +28,7 @@ MODULE Integration_Mod
   !
   USE ChemKinInput_Mod, ONLY: Density
   USE Sparse_Mod,       ONLY: Jac_CC, BAT, A
-  USE Rosenbrock_Mod,   ONLY: Rosenbrock, Ros
+  USE Rosenbrock_Mod,   ONLY: Rosenbrock, Ros, max_lu_relres, n_lu_relres
   USE NetCDF_Mod,       ONLY: NetCDF, SetOutputNcdf, StepNetCDF
   USE Meteo_Mod,        ONLY: cv, pressure_from_height, qsatw, rho_H2O, get_wet_radii,     &
                             & LWC_array, peak_S
@@ -279,6 +279,11 @@ MODULE Integration_Mod
     IF ( combustion ) Temperature = Y(nDIM)
     y_iconc = Y(1:nspc2)
     h0 = h
+
+    IF ( n_lu_relres > 0 ) THEN
+      WRITE(*,'(A,ES9.2,A,I0,A)') '          max ||M k - rhs|| / ||rhs||  = ', max_lu_relres, &
+        & '   (', n_lu_relres, ' stage-1 solves)'
+    END IF
 
     CALL End_Timer(timer_int, TimeIntegration)
 

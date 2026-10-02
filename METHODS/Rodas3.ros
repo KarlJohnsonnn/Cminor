@@ -26,4 +26,5 @@ RCo%Gamma(4,:) = [ 1.0_dp/12.0_dp , 1.0_dp/12.0_dp , -2.0_dp/3.0_dp , RCo%ga ]
 RCo%B  = [ 5.0_dp/6.0_dp , -1.0_dp/6.0_dp , -1.0_dp/6.0_dp , 0.5_dp ]
 RCo%Be = [       0.75_dp ,       -0.25_dp ,         0.5_dp , 0.0_dp ]
 
-RCo%useOldRate = [ .FALSE., .FALSE., .FALSE., .FALSE. ]
+! Stage 2 has Alpha(2,:) = 0, so it evaluates f(t, y0) again. Reuse stage 1.
+RCo%useOldRate = [ .FALSE., .TRUE., .FALSE., .FALSE. ]
