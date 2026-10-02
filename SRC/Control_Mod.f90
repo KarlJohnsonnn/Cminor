@@ -101,7 +101,17 @@
 &              , ReduceOnly         & ! skip integration; ISSA on existing flux files (FluxLabel)
 &              , Lumping              ! species lumping of chemical system
 
-      INTEGER :: Error_Est         ! error estimation 1 = inf norm  , 2 = euklid norm
+      ! 1 = maximum norm, 2 = RMS, 3 = Gustafsson PI controller on the RMS.
+      INTEGER :: Error_Est = 2
+      ! 'all' = every component; 'diag' = BEGIN_DIAG species only (KPP target set).
+      CHARACTER(8) :: Error_Species = 'all'
+      ! PI gains. The step exponents are these coefficients times 1/(order+1).
+      ! Defaults are Gustafsson's (0.7, 0.4) with KPP's safety and step-factor bounds.
+      REAL(dp) :: Error_PI_Safe  = 0.9_dp
+      REAL(dp) :: Error_PI_Alpha = 0.7_dp
+      REAL(dp) :: Error_PI_Beta  = 0.4_dp
+      REAL(dp) :: Error_PI_FMin  = 0.2_dp
+      REAL(dp) :: Error_PI_FMax  = 6.0_dp
     
 !--- Output of reaction fluxes/concentrations/life times
       REAL(dp)                    :: StpFlux  & ! time interval to capture flux
@@ -114,6 +124,7 @@
       REAL(dp) :: IssaEps_Red    = -1.0_dp   ! eps_red override (0..1)
       REAL(dp) :: IssaRed_TStart = -1.0_dp   ! ISSA analysis window start [h]
       REAL(dp) :: IssaRed_TEnd   = -1.0_dp   ! ISSA analysis window end   [h]
+      INTEGER  :: IssaNScreenWindows = 0    ! 0 = every dump; N>0 = N equal-time windows
 
 !-----------------------------------------------------------------
 !---  Times

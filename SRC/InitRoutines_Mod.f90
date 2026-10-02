@@ -29,7 +29,9 @@ MODULE InitRoutines_Mod
                            & tBegin, tEnd, Temperature0, combustion, Tspan_tot,         &
                            & activation_radius, DropletClassPrint, switch_updraft_velocity,&
                            & Reduction, RedCtrlFile, ReduceOnly, FluxLabel,             &
-                           & IssaEps_Red, IssaRed_TStart, IssaRed_TEnd
+                           & IssaEps_Red, IssaRed_TStart, IssaRed_TEnd, IssaNScreenWindows, &
+                           & Error_Species, Error_PI_Safe, Error_PI_Alpha,      &
+                           & Error_PI_Beta, Error_PI_FMin, Error_PI_FMax
 
       USE Meteo_Mod,   ONLY: R, molw_air, qsatw, H2O, RefRH, N2, O2, RefM_dry, RefO2,   &
                            & H2, RefH2, RefH2O, RefM, RefTemp, RefPressure, esatw,      &
@@ -87,6 +89,12 @@ MODULE InitRoutines_Mod
       &                    maxStp ,       &
       &                    ODEsolver ,    &
       &                    Error_Est ,    &
+      &                    Error_Species, &
+      &                    Error_PI_Safe, &
+      &                    Error_PI_Alpha,&
+      &                    Error_PI_Beta, &
+      &                    Error_PI_FMin, &
+      &                    Error_PI_FMax, &
       &                    Ordering
 
       NAMELIST /OUTPUT/  NetCdfFile ,       &
@@ -100,7 +108,8 @@ MODULE InitRoutines_Mod
 
       NAMELIST /ISSA_RED/  IssaEps_Red,  &
       &                    IssaRed_TStart,&
-      &                    IssaRed_TEnd
+      &                    IssaRed_TEnd, &
+      &                    IssaNScreenWindows
 
 !
 !===================================================================
@@ -271,7 +280,13 @@ MODULE InitRoutines_Mod
       Atolq       = 1.0e-6_dp   ! Absolute tolerance for mixing ratio
       Atolz       = 1.0e-1_dp   ! Absolute tolerance for height z
       AtolRho     = 1.0e-4_dp   ! Absolute tolerance for parcel density
-      Error_Est   = 2           ! error estimation default 2-norm
+      Error_Est      = 2         ! 1 = max, 2 = RMS, 3 = PI controller on the RMS
+      Error_Species  = 'all'     ! 'all' or 'diag' (BEGIN_DIAG)
+      Error_PI_Safe  = 0.9_dp
+      Error_PI_Alpha = 0.7_dp
+      Error_PI_Beta  = 0.4_dp
+      Error_PI_FMin  = 0.2_dp
+      Error_PI_FMax  = 6.0_dp
       minStp      = 1.0e-20_dp  ! minimum timestep of ROW method in [sec]
       maxStp      = 250.0_dp    ! maximum timestep of ROW method in [sec]
       ODEsolver   = 'Rodas3'    ! ROW scheme
@@ -280,6 +295,20 @@ MODULE InitRoutines_Mod
 !--- Read NUMERICS namelist
       READ(RunUnit,NUMERICS,IOSTAT=io_stat,IOMSG=io_msg)
       CALL ErrorCheck(io_stat,io_msg,'reading NUMERICS list')
+
+      CALL Lower_Case(Error_Species)
+      IF ( Error_Species /= 'all' .AND. Error_Species /= 'diag' ) THEN
+        WRITE(*,*) '  Error_Species must be "all" or "diag", got: ', TRIM(Error_Species)
+        STOP
+      END IF
+      IF ( Error_Est < 1 .OR. Error_Est > 3 ) THEN
+        WRITE(*,*) '  Error_Est must be 1 (max), 2 (RMS) or 3 (PI on RMS).'
+        STOP
+      END IF
+      IF ( Error_PI_Safe <= ZERO .OR. Error_PI_FMin <= ZERO .OR. Error_PI_FMax <= Error_PI_FMin ) THEN
+        WRITE(*,*) '  PI controller factors must satisfy 0 < FMin < FMax and Safe > 0.'
+        STOP
+      END IF
 
       ! Test that Rosenbrock tolerance > 0
       IF ( RtolROW <= ZERO ) THEN
@@ -336,6 +365,7 @@ MODULE InitRoutines_Mod
       IssaEps_Red    = -1.0_dp
       IssaRed_TStart = -1.0_dp
       IssaRed_TEnd   = -1.0_dp
+      IssaNScreenWindows = 0
       READ(RunUnit,ISSA_RED,IOSTAT=io_stat,IOMSG=io_msg)
       ! io_stat < 0 = end-of-file or namelist not present: optional, ignore.
       ! io_stat > 0 = real parse error.
@@ -380,5 +410,14 @@ MODULE InitRoutines_Mod
       Name = ADJUSTL(Name)
     END IF
   END SUBROUTINE FileNameCheck
+
+  SUBROUTINE Lower_Case(word)
+    CHARACTER(*) :: word
+    INTEGER :: i, j
+    DO i = 1, LEN_TRIM(word)
+      j = IACHAR(word(i:i))
+      IF ( j >= IACHAR('A') .AND. j <= IACHAR('Z') ) word(i:i) = ACHAR(j + 32)
+    END DO
+  END SUBROUTINE Lower_Case
 
 END MODULE InitRoutines_Mod

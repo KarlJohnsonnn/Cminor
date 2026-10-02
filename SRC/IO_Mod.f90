@@ -46,7 +46,7 @@ MODULE IO_Mod
   !
   SUBROUTINE Print_Run_Param()
     USE Control_Mod, ONLY: Simulation, SysFile, NetcdfFile, InitFile, ODEsolver, RtolROW &
-    &                    , AtolGas, AtolAqua, AtolTemp, combustion, Error_Est   &
+    &                    , AtolGas, AtolAqua, AtolTemp, combustion, Error_Est, Error_Species &
     &                    , Ordering, ATolWaterMass, ATolq, ATolz, ATolRho, adiabatic_parcel
     !
     USE Reac_Mod,    ONLY: ns_AQUA
@@ -65,10 +65,17 @@ MODULE IO_Mod
       END IF
       WRITE(*,777)   '    Initial value file:    '//TRIM(InitFile)
       WRITE(*,777)   '    ODE solver:            '//TRIM(ODEsolver)
-      IF (Error_Est==2) THEN
-        WRITE(*,777)   '    Error Estimation:      Euklid Norm'
-      ELSE
+      IF (Error_Est==1) THEN
         WRITE(*,777)   '    Error Estimation:      Maximum Norm'
+      ELSE IF (Error_Est==3) THEN
+        WRITE(*,777)   '    Error Estimation:      PI controller on RMS'
+      ELSE
+        WRITE(*,777)   '    Error Estimation:      RMS'
+      END IF
+      IF (Error_Species=='diag') THEN
+        WRITE(*,777)   '    Error species:         BEGIN_DIAG'
+      ELSE
+        WRITE(*,777)   '    Error species:         all'
       END IF
       IF (Ordering .EQV. .FALSE.) THEN
         WRITE(*,777)   '    Solve Linear Systems:  No sparsity-preserving ordering, decomposing the original matrices.'

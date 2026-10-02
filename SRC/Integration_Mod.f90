@@ -16,6 +16,8 @@ MODULE Integration_Mod
   USE Kind_Mod,         ONLY: dp
   USE Control_Mod,      ONLY: ZERO, Out, combustion, eps, minStp, maxStp, NetcdfPrint,     &
                             & ONE, rTEN, StpNetCdf, tBegin, tEnd, combustion, TimeNetCdf,  &
+                            & Error_Est, Error_PI_Safe, Error_PI_Alpha, Error_PI_Beta,   &
+                            & Error_PI_FMin, Error_PI_FMax,                              &
                             & TimeIntegration, TimeNetCDF, TWO, SIX, WaitBar, pressure,    &
                             & q_parcel, T_parcel, rho_parcel, updraft_velocity, z_parcel,  &
                             & adiabatic_parcel, nDropletClasses, RH, Pi43, m_parcel,       &
@@ -71,7 +73,8 @@ MODULE Integration_Mod
     REAL(dp) :: t             ! current time
     INTEGER(8) :: timer_int
 
-    REAL(dp) :: h, tnew, tmp
+    REAL(dp) :: h, tnew, tmp, fac, err_prev
+    LOGICAL  :: pi_deadbeat
 
     ! temporary ncdf values
     REAL(dp) :: tNCDF, TempNCDF, qNCDF, pNCDF, rhoNCDF, zNCDF, RHNCDF, linfac
@@ -111,6 +114,10 @@ MODULE Integration_Mod
     t = Tspan(1)
     tnew = Tspan(1)
     h = h0
+    ! First accepted step, and the step after a rejection, use the pure
+    ! integral update. The PI term needs a previous accepted error.
+    pi_deadbeat = .TRUE.
+    err_prev = ONE
 
     ! this is for the waitbar
     bar_step = (tEnd-tBegin) * 0.01_dp
@@ -159,7 +166,15 @@ MODULE Integration_Mod
           STOP '....Integration_Mod '
         END IF
 
-        h    = MAX( minstp , h * MAX( rTEN, 0.8_dp * error**(-ROS%pow) ) )
+        IF ( Error_Est == 3 ) THEN
+          ! Rejected step: drop the proportional term (Gustafsson / KPP).
+          fac = Error_PI_Safe * error**(-ROS%pow)
+          fac = MIN( Error_PI_FMax , MAX( Error_PI_FMin , fac ) )
+          h   = MAX( minstp , h * fac )
+          pi_deadbeat = .TRUE.
+        ELSE
+          h    = MAX( minstp , h * MAX( rTEN, 0.8_dp * error**(-ROS%pow) ) )
+        END IF
         done = .FALSE.
       ELSE ! successful step
 !        WRITE(*,*) h, ","
@@ -259,11 +274,26 @@ MODULE Integration_Mod
         IF ( WaitBar .AND. tnew-tBegin > iBar*bar_step ) CALL Progress(CEILING((tnew-tBegin)/bar_step))
 
         !-- If there were no failures compute a new h.
-        tmp = 1.25_dp * error**ROS%pow
-        IF ( TWO * tmp > ONE ) THEN
-          h = h / tmp
+        IF ( Error_Est == 3 ) THEN
+          ! Gustafsson PI: h * safe * err^(-0.7/(p+1)) * err_old^(0.4/(p+1)).
+          ! alpha and beta are the 0.7 and 0.4; ROS%pow is 1/(order+1).
+          IF ( pi_deadbeat ) THEN
+            fac = Error_PI_Safe * error**(-ROS%pow)
+          ELSE
+            fac = Error_PI_Safe * error**(-Error_PI_Alpha*ROS%pow) &
+                * err_prev**( Error_PI_Beta*ROS%pow )
+          END IF
+          fac = MIN( Error_PI_FMax , MAX( Error_PI_FMin , fac ) )
+          h = h * fac
+          err_prev = MAX( error , 1.0e-2_dp )
+          pi_deadbeat = .FALSE.
         ELSE
-          h = h * TWO
+          tmp = 1.25_dp * error**ROS%pow
+          IF ( TWO * tmp > ONE ) THEN
+            h = h / tmp
+          ELSE
+            h = h * TWO
+          END IF
         END IF
 
         !-- Advance the integration one step.

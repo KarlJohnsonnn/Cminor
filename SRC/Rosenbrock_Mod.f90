@@ -33,7 +33,8 @@ MODULE Rosenbrock_Mod
                             & RTolRow, StpConc, StpFlux, combustion, TimeConcWrite, TimeErrCalc, TimeFac,       &
                             & TimeJac, TimeFluxWrite, TimerJacobian, TimeRhsCalc, TimeSolve, ZERO, rho_parcel0, &
                             & AtolAqua, AtolGas, AtolTemp, maxStp, minStp, rTWO, maxErrorCounter, pressure, RH, &
-                            & nDropletClasses, adiabatic_parcel, TimerNumeric, TimeNumeric
+                            & nDropletClasses, adiabatic_parcel, TimerNumeric, TimeNumeric,   &
+                            & Error_Species, nNcdfGas2, iNcdfGas2, nNcdfAqua2, iNcdfAqua2
   !
   USE Reac_Mod,         ONLY: y_name, nspc, SCperm, nDIM, nDIM2, iGs, iGs2, iAs2, hasGasSpc, hasAquaSpc, iqEq,  &
                             & nspc2, rRho, rho, nreac2, nDIM, nreac, rNspc, iAqMassEq2, iTeq2, iqEq2, iRhoEq2,  &
@@ -397,19 +398,48 @@ MODULE Rosenbrock_Mod
     REAL(dp) :: RTol
     !
     INTEGER :: ierr(1,1)
-    REAL(dp) :: scalTol(nDIM2), e_n(nDIM2), ymax(nDIM2)
+    INTEGER :: i, nerr, iworst
+    REAL(dp) :: scalTol(nDIM2), e_n(nDIM2), ymax(nDIM2), acc, eworst
     !
     ymax      = MAX(ABS(yhat),ABS(ynew))
     scalTol   = ONE / ( ATol + ymax*RTol )  ! scaling strategy
     e_n       = ABS( ynew - yhat ) * scalTol      ! local error est.
-    ierr(1,1) = MAXLOC( e_n , 1 )           ! max error component
     !
-    IF ( Error_Est == 2 ) THEN
-      ! RMS. The controller tests err <= 1 and steps with err**pow, so the
-      ! square of this norm would double the exponent.
-      err = SQRT( SUM( e_n*e_n ) * rNspc )
+    ! error_est = 3 uses the same RMS as 2; only the step-size update changes.
+    ! 'diag' is the KPP target set: BEGIN_DIAG species, one slot per droplet class.
+    IF ( Error_Species == 'diag' ) THEN
+      nerr = nNcdfGas2 + nNcdfAqua2
+      IF ( nerr < 1 ) STOP 'error_species=diag but BEGIN_DIAG has no species'
+      eworst = 0.0_dp
+      iworst = 1
+      acc    = 0.0_dp
+      DO i = 1, nNcdfGas2
+        acc = acc + e_n(iNcdfGas2(i))**2
+        IF ( e_n(iNcdfGas2(i)) > eworst ) THEN
+          eworst = e_n(iNcdfGas2(i))
+          iworst = iNcdfGas2(i)
+        END IF
+      END DO
+      DO i = 1, nNcdfAqua2
+        acc = acc + e_n(iNcdfAqua2(i))**2
+        IF ( e_n(iNcdfAqua2(i)) > eworst ) THEN
+          eworst = e_n(iNcdfAqua2(i))
+          iworst = iNcdfAqua2(i)
+        END IF
+      END DO
+      ierr(1,1) = iworst
+      IF ( Error_Est == 1 ) THEN
+        err = eworst
+      ELSE
+        err = SQRT( acc / REAL(nerr, dp) )
+      END IF
     ELSE
-      err = MAXVAL( e_n )     ! maximum norm
+      ierr(1,1) = MAXLOC( e_n , 1 )
+      IF ( Error_Est == 1 ) THEN
+        err = MAXVAL( e_n )
+      ELSE
+        err = SQRT( SUM( e_n*e_n ) * rNspc )
+      END IF
     END IF
 
     !err = MAX(err,1.0e-10_dp)
