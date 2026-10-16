@@ -2688,11 +2688,21 @@ MODULE Chemsys_Mod
         !
         IF ( Current%Type == 'HENRY' ) THEN
           ReacStruct(i)%direction = 'GA'
-          ReacStruct(i)%HenrySpc  = PositionSpeciesAll(ReacStruct(i)%Educt(1)%Species)
+          ! [O2] = aO2 has no active educt. The gas species is the bracketed one.
+          IF ( SIZE(ReacStruct(i)%Educt) == 0 ) THEN
+            IF ( Current%nInActEd < 1 ) THEN
+              WRITE(*,*) '  HENRY has no gas educt: ', TRIM(Current%Line1)
+              STOP
+            END IF
+            iHen = PositionSpeciesAll(Current%InActEduct(1)%Species)
+          ELSE
+            iHen = PositionSpeciesAll(ReacStruct(i)%Educt(1)%Species)
+          END IF
+          ReacStruct(i)%HenrySpc = iHen
 
           icnt(29) = icnt(29) + 1
           iR%iHENRY(icnt(29),1) = i
-          iR%iHENRY(icnt(29),2) = PositionSpeciesAll(ReacStruct(i)%Educt(1)%Species)
+          iR%iHENRY(icnt(29),2) = iHen
           iR%iHENRY(icnt(29),3) = i + 1
           iR%iHENRY(icnt(29),4) = PositionSpeciesAll(ReacStruct(i)%Product(1)%Species)
         END IF
@@ -2781,7 +2791,17 @@ MODULE Chemsys_Mod
             
             IF ( Current%Type == 'HENRY' ) THEN
               ReacStruct(i)%direction = 'AG'
-              ReacStruct(i)%HenrySpc  = PositionSpeciesAll(ReacStruct(i)%Product(1)%Species)
+              ! Reverse of [O2] = aO2: the gas species is the inactive educt.
+              IF ( SIZE(ReacStruct(i)%Product) == 0 ) THEN
+                IF ( Current%nInActEd < 1 ) THEN
+                  WRITE(*,*) '  HENRY reverse has no gas species: ', TRIM(Current%Line1)
+                  STOP
+                END IF
+                iHen = PositionSpeciesAll(Current%InActEduct(1)%Species)
+              ELSE
+                iHen = PositionSpeciesAll(ReacStruct(i)%Product(1)%Species)
+              END IF
+              ReacStruct(i)%HenrySpc = iHen
             END IF
             !
             ReacStruct(i)%nInActEd  = Current%nInActPro
