@@ -236,6 +236,9 @@ MODULE Chemsys_Mod
             IF ( TRIM(LocLine(idxFAC:)) == '$RO2aq' ) nr_FAC_RO2aq = nr_FAC_RO2aq + 1
             IF ( TRIM(LocLine(idxFAC:)) == '$aH2O'  ) nr_FAC_aH2O  = nr_FAC_aH2O  + 1
             nr_FACTOR = nr_FACTOR + 1
+          CASE ('$RO2_1','$RO2_2','$RO2_3','$RO2_4','$RO2_5','$RO2_6','$RO2_7','$RO2_8','$RO2_9')
+            nr_FAC_RO2c = nr_FAC_RO2c + 1
+            nr_FACTOR   = nr_FACTOR + 1
           CASE DEFAULT
             WRITE(*,*) '  Unknown FACTOR:  ', TRIM(LocLine(idxFAC:)), '   at Line:  ???'
         END SELECT
@@ -830,6 +833,8 @@ MODULE Chemsys_Mod
       SELECT CASE (RS(iR)%Factor)
         CASE ('$RO2');   hasRO2   = .TRUE.
         CASE ('$RO2aq'); hasRO2aq = .TRUE.
+        CASE ('$RO2_1','$RO2_2','$RO2_3','$RO2_4','$RO2_5','$RO2_6','$RO2_7','$RO2_8','$RO2_9')
+          hasRO2c( ICHAR(RS(iR)%Factor(6:6)) - ICHAR('0') ) = .TRUE.
       END SELECT
       
       IF (CK) WRITE(Unit,*) 'EXTRA1:  ',ADJUSTL(TRIM(RS(iR)%Line2))
@@ -1479,6 +1484,11 @@ MODULE Chemsys_Mod
       CALL CompressIntegerArray(RO2); nRO2 = SIZE(RO2)
 
     END IF
+    !
+    !-----------------------------------------------------------
+    ! --- Gas Phase RO2 classes: blocks BEGIN_DATAPERO1 ... END_DATAPERO1, same layout as BEGIN_DATARO2
+    !
+    IF ( ANY(hasRO2c) ) CALL Read_RO2_Classes
     !
     !-----------------------------------------------------------
     ! --- Aqua Phase RO2
@@ -2561,7 +2571,7 @@ MODULE Chemsys_Mod
     INTEGER :: i, j, iList, iEq
     INTEGER :: nList
 
-    INTEGER :: icnt(48), icntFAC(10), iHen
+    INTEGER :: icnt(48), icntFAC(11), iHen
 
     ! #Reactions
     nreac  = nr_gas + 2*nr_henry + nr_aqua + 2*nr_diss
@@ -3014,9 +3024,60 @@ MODULE Chemsys_Mod
         icnt(2)=icnt(2)+1; iR%iPHOTab(icnt(2))=iReac;  iR%PHOTab(icnt(2),:)=C
       CASE ('CONST')
         IF ( SIZE(C)<1 ) CALL ErrorMSG(iReac,Line1)
+      CASE ('$RO2_1','$RO2_2','$RO2_3','$RO2_4','$RO2_5','$RO2_6','$RO2_7','$RO2_8','$RO2_9')
+        icntFAC(11)=icntFAC(11)+1
+        iR%iFAC_RO2c(icntFAC(11)) = iReac
+        iR%cFAC_RO2c(icntFAC(11)) = ICHAR(Factor(6:6)) - ICHAR('0')
+        hasRO2c(iR%cFAC_RO2c(icntFAC(11))) = .TRUE.
         icnt(1)=icnt(1)+1; iR%iCONST(icnt(1))=iReac;   iR%CONST(icnt(1))=C(1)
       CASE ('TEMP')
         IF ( SIZE(C)<3 ) CALL ErrorMSG(iReac,Line1)
+  !-----------------------------------------------------------
+  ! --- Member lists of the peroxy-radical classes (factor $RO2_k).
+  !     Data file blocks BEGIN_DATAPERO<k> / END_DATAPERO<k>: first line " nRO2: <count>", then one species per line.
+  SUBROUTINE Read_RO2_Classes
+    CHARACTER(LenName) :: SpeciesName
+    CHARACTER(15)      :: BlockStart, BlockEnd
+    INTEGER, ALLOCATABLE :: tmp(:), members(:)
+    INTEGER  :: k, i, slash
+    REAL(dp) :: c1
+    LOGICAL  :: Back
+
+    ALLOCATE(members(0))
+    RO2c_ptr = 1
+    DO k = 1, nRO2cls
+      RO2c_ptr(k) = SIZE(members) + 1
+      IF ( .NOT. hasRO2c(k) ) CYCLE
+      WRITE(BlockStart,'(A,I1)') 'BEGIN_DATAPERO', k
+      WRITE(BlockEnd,  '(A,I1)') 'END_DATAPERO',   k
+      Back = .FALSE.
+      CALL LineFile( Back, Start1=TRIM(BlockStart), End=TRIM(BlockEnd), Name1=SpeciesName, R1=c1 )
+      IF ( Back ) THEN
+        WRITE(*,*) '  Factor $RO2_', k, ' is used, but the data file has no block ', TRIM(BlockStart)
+        STOP
+      END IF
+      ALLOCATE(tmp(INT(c1)));  tmp = 0
+      i = 0
+      DO
+        CALL LineFile( Back, Start1=TRIM(BlockStart), End=TRIM(BlockEnd), Name1=SpeciesName )
+        IF ( Back ) EXIT
+        slash = INDEX(SpeciesName,'_')
+        IF ( slash>0 ) SpeciesName(slash:slash)='/'
+        IF ( PositionSpeciesAll(SpeciesName) > 0 ) THEN
+          i = i + 1
+          IF ( i <= SIZE(tmp) ) tmp(i) = PositionSpeciesAll(SpeciesName)
+        END IF
+      END DO
+      CALL RewindFile
+      CALL ClearIniFile
+      members = [ members, PACK(tmp, tmp > 0) ]
+      DEALLOCATE(tmp)
+    END DO
+    RO2c_ptr(nRO2cls+1) = SIZE(members) + 1
+    IF ( ALLOCATED(RO2c) ) DEALLOCATE(RO2c)
+    ALLOCATE(RO2c(SIZE(members)));  RO2c = members
+  END SUBROUTINE Read_RO2_Classes
+
         icnt(46)=icnt(46)+1; iR%iTEMP(icnt(46))=iReac; iR%TEMP(icnt(46),:)=C 
       CASE ('TEMP1')
         IF ( SIZE(C)<2 ) CALL ErrorMSG(iReac,Line1)
@@ -3237,7 +3298,7 @@ MODULE Chemsys_Mod
     ALLOCATE( iR%iFAC_H2(nr_FAC_H2), iR%iFAC_O2N2(nr_FAC_O2N2), iR%iFAC_M(nr_FAC_M),        &
             & iR%iFAC_O2(nr_FAC_O2), iR%iFAC_N2(nr_FAC_N2), iR%iFAC_H2O(nr_FAC_H2O),        &
             & iR%iFAC_RO2(nr_FAC_RO2), iR%iFAC_O2O2(nr_FAC_O2O2), iR%iFAC_aH2O(nr_FAC_aH2O),&
-            & iR%iFAC_RO2aq(nr_FAC_RO2aq) )
+            & iR%iFAC_RO2aq(nr_FAC_RO2aq), iR%iFAC_RO2c(nr_FAC_RO2c), iR%cFAC_RO2c(nr_FAC_RO2c) )
 
     ALLOCATE( iR%iHENRY(nr_henry,4) )
 

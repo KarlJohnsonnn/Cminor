@@ -32,6 +32,7 @@
                               & nr_FAC_H2, nr_FAC_H2O, nr_FAC_M, nr_FAC_N2, nr_FAC_O2,  &
                               & nr_FAC_O2N2, nr_FAC_O2O2, nr_FAC_RO2, nr_FAC_RO2aq,     &
                               & RO2, RO2aq, dkmt, nFirst_Order, nFirst_OrderKAT, iAs,   &
+                              & nr_FAC_RO2c, RO2c, RO2c_ptr, nRO2cls,                   &
                               & nSecond_Order, nHigher_Order, nr_Factor,         &
                               & nr_Special, ns_Aqua, PHOTO, DGFEdT, GFE,      &
                               & dDelGFEdT, henry_diff, gaseous_passive_ind, iFO_Kat,    &
@@ -532,11 +533,19 @@
       REAL(dp), INTENT(IN) :: mAir
       !
       INTEGER :: iDr
+      INTEGER  :: iCls
+      REAL(dp) :: SumRO2c(nRO2cls)
 
       M = ONE
 
       IF(nr_FAC_M>0)     M(nD_Ptr_reacs(iR%iFAC_M))    = mAir
       IF(nr_FAC_RO2>0)   M(nD_Ptr_reacs(iR%iFAC_RO2))  = SUM(Conc(nD_Ptr_spc(RO2)))
+      IF(nr_FAC_RO2c>0) THEN      ! peroxy-radical classes: factor $RO2_k is the summed concentration of class k
+        DO iCls = 1, nRO2cls
+          SumRO2c(iCls) = SUM(Conc(nD_Ptr_spc(RO2c(RO2c_ptr(iCls):RO2c_ptr(iCls+1)-1))))
+        END DO
+        M(nD_Ptr_reacs(iR%iFAC_RO2c)) = SumRO2c(iR%cFAC_RO2c)
+      END IF
 
       IF(nr_FAC_O2>0)    M(nD_Ptr_reacs(iR%iFAC_O2))   = O2
       IF(nr_FAC_O2O2>0)  M(nD_Ptr_reacs(iR%iFAC_O2O2)) = O2*O2

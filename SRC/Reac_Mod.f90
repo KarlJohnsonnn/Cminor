@@ -231,6 +231,7 @@
     INTEGER :: nr_HENRYga = 0, nr_HENRYag  = 0
     INTEGER :: nr_FACTOR = 0, nr_FAC_H2  = 0, nr_FAC_O2N2 = 0, nr_FAC_M  = 0, nr_FAC_O2 = 0, nr_FAC_N2 = 0
     INTEGER :: nr_FAC_H2O = 0, nr_FAC_RO2 = 0, nr_FAC_O2O2 = 0, nr_FAC_aH2O = 0, nr_FAC_RO2aq = 0
+    INTEGER :: nr_FAC_RO2c = 0                                  ! reactions with a peroxy-radical class factor $RO2_1..$RO2_9
     INTEGER :: nr_HOaqua = 0, nr_SOaqua = 0, nr_TOaqua = 0      ! higher order aqueous reactions
     INTEGER :: nr_PHOTOkpp = 0, nr_PHOTO2kpp = 0, nr_PHOTO3kpp = 0
     INTEGER :: nr_HOM1 = 0
@@ -269,6 +270,11 @@
     LOGICAL              :: hasRO2
     INTEGER, ALLOCATABLE :: RO2(:)          ! Species-Index of peroxyradical
     INTEGER              :: nRO2            ! Number of Gasphase-Peroxyradicals in mechanism
+!--    peroxy-radical classes (GECKO-A: PERO1..PERO9), factor $RO2_k = summed concentration of class k
+    INTEGER, PARAMETER   :: nRO2cls = 9
+    LOGICAL              :: hasRO2c(nRO2cls) = .FALSE.
+    INTEGER, ALLOCATABLE :: RO2c(:)         ! Species-Index of the class members, all classes concatenated
+    INTEGER              :: RO2c_ptr(nRO2cls+1) = 1   ! class k is RO2c(RO2c_ptr(k):RO2c_ptr(k+1)-1)
 !--    aqueous phase
     LOGICAL              :: hasRO2aq
     INTEGER, ALLOCATABLE :: RO2aq(:)        ! Species-Index of peroxyradical
@@ -342,6 +348,7 @@
       &                     , iHENRY(:,:) , iHOM1(:) &
       &                     , iFAC_H2(:),  iFAC_O2N2(:), iFAC_M(:),    iFAC_O2(:),   iFAC_N2(:) &
       &                     , iFAC_H2O(:), iFAC_RO2(:),  iFAC_O2O2(:), iFAC_aH2O(:), iFAC_RO2aq(:) &
+      &                     , iFAC_RO2c(:), cFAC_RO2c(:) &
       &                     , HOaqua(:)      &
       &                     , iHOaqua(:) &
       &                     , iSOaqua(:) &
