@@ -644,7 +644,7 @@
       IF (nr_PHOTMCM>0) THEN
         IF ( chi(1) < PiHalf ) THEN
           ChiZmcm  = EXP( -iR%PHOTmcm(:,3) * chi(2) )
-          yChiZmcm = chi(1) ** iR%PHOTmcm(:,2)
+          yChiZmcm = COS(chi(1)) ** iR%PHOTmcm(:,2)
           k(iR%iPHOTmcm) = Dust * iR%PHOTmcm(:,1) * yChiZmcm * ChiZmcm
         END IF
       END IF
