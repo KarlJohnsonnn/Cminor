@@ -836,7 +836,7 @@ MODULE Chemsys_Mod
         CASE ('$RO2_1','$RO2_2','$RO2_3','$RO2_4','$RO2_5','$RO2_6','$RO2_7','$RO2_8','$RO2_9')
           hasRO2c( ICHAR(RS(iR)%Factor(6:6)) - ICHAR('0') ) = .TRUE.
       END SELECT
-      
+
       IF (CK) WRITE(Unit,*) 'EXTRA1:  ',ADJUSTL(TRIM(RS(iR)%Line2))
       IF (CK) WRITE(Unit,*) 'EXTRA2:  ',ADJUSTL(TRIM(RS(iR)%Line3))
     END DO
@@ -2118,7 +2118,11 @@ MODULE Chemsys_Mod
     INTEGER :: NumInActDucts
     !
     INTEGER :: PosMinus,PosPlus,NumSpec,PosSpecies
-    REAL(dp) :: PreFac
+    REAL(dp) :: PreFac, nextPreFac
+    ! A " - " on the right-hand side negates the following species and leaves
+    ! it a product, so the rate law does not gain that factor.
+    ! Set .FALSE. to restore the parser that dropped this minus.
+    LOGICAL, PARAMETER :: signed_rhs_minus = .TRUE.
     CHARACTER(LenName) :: Species
     CHARACTER(LEN(String)) :: LocString
     INTEGER :: sbL, sbR
@@ -2150,22 +2154,39 @@ MODULE Chemsys_Mod
     ALLOCATE( Duct(NumSpec) , InActDuct(NumSpec) )
     LocString = String
     NumSpec   = 0
+    PreFac    = ONE
     DO
       PosPlus  = INDEX(LocString,' + ')
       PosMinus = INDEX(LocString,' - ')
-      IF ( PosMinus>0 .AND. PosMinus<PosPlus ) THEN
-        PreFac = mONE
+      IF ( signed_rhs_minus .AND. .NOT. isEduct ) THEN
+        IF ( PosPlus>0 .AND. (PosMinus==0 .OR. PosPlus<PosMinus) ) THEN
+          Species    = ADJUSTL(LocString(:PosPlus-1))
+          LocString  = LocString(PosPlus+3:)
+          nextPreFac = ONE
+        ELSE IF ( PosMinus>0 .AND. (PosPlus==0 .OR. PosMinus<PosPlus) ) THEN
+          Species    = ADJUSTL(LocString(:PosMinus-1))
+          LocString  = LocString(PosMinus+3:)
+          nextPreFac = mONE
+        ELSE
+          Species    = ADJUSTL(LocString)
+          nextPreFac = ONE
+        END IF
       ELSE
-        PreFac = ONE
-      END IF
-      IF      ( PosPlus>0  .AND. (PosPlus<PosMinus.OR.PosMinus==0) ) THEN
-        Species   = ADJUSTL(LocString(:PosPlus-1))
-        LocString = LocString(PosPlus+3:)
-      ELSE IF ( PosMinus>0 .AND. (PosMinus<PosPlus.OR.PosPlus==0) ) THEN
-        Species   = ADJUSTL(LocString(:PosMinus-1))
-        LocString = LocString(PosMinus+3:)
-      ELSE
-        Species = ADJUSTL(LocString)
+        IF ( PosMinus>0 .AND. PosMinus<PosPlus ) THEN
+          PreFac = mONE
+        ELSE
+          PreFac = ONE
+        END IF
+        nextPreFac = PreFac
+        IF      ( PosPlus>0  .AND. (PosPlus<PosMinus.OR.PosMinus==0) ) THEN
+          Species   = ADJUSTL(LocString(:PosPlus-1))
+          LocString = LocString(PosPlus+3:)
+        ELSE IF ( PosMinus>0 .AND. (PosMinus<PosPlus.OR.PosPlus==0) ) THEN
+          Species   = ADJUSTL(LocString(:PosMinus-1))
+          LocString = LocString(PosMinus+3:)
+        ELSE
+          Species = ADJUSTL(LocString)
+        END IF
       END IF
 
       PosSpecies = SCAN(Species,SetSpecies)
@@ -2229,6 +2250,8 @@ MODULE Chemsys_Mod
       ! if no dummy species was found then add new species to hash table
       CALL InsertSpecies( Duct(NumSpec)%Species, Duct(NumSpec)%Type )
 
+      ! The separator just passed sets the factor of the next species.
+      PreFac = nextPreFac
       ! if there are no further species exit the loop
       IF ( PosPlus==0 .AND. PosMinus==0 ) EXIT
 
@@ -3001,37 +3024,14 @@ MODULE Chemsys_Mod
       CASE ('$O2O2') ; icntFAC(8)=icntFAC(8)+1  ; iR%iFAC_O2O2(icntFAC(8))=iReac
       CASE ('$aH2O') ; icntFAC(9)=icntFAC(9)+1  ; iR%iFAC_aH2O(icntFAC(9))=iReac
       CASE ('$RO2aq'); icntFAC(10)=icntFAC(10)+1; iR%iFAC_RO2aq(icntFAC(10))=iReac; hasRO2aq=.TRUE.
-    END SELECT
-  END SUBROUTINE Setup_iFACTOR
-
-
-  SUBROUTINE Setup_ReacParameter(iReac,icnt,TypeR,C,Line1)
-    REAL(dp), INTENT(IN) :: C(:)
-    CHARACTER(*),   INTENT(IN) :: TypeR
-    CHARACTER(*),   INTENT(IN) :: Line1
-    INTEGER,        INTENT(IN) :: iReac
-    INTEGER,        INTENT(INOUT) :: icnt(48)
-
-    SELECT CASE ( TRIM(TypeR) )
-      CASE ('PHOTABC')
-        IF ( SIZE(C)<3 ) CALL ErrorMSG(iReac,Line1)
-        icnt(3)=icnt(3)+1; iR%iPHOTabc(icnt(3))=iReac; iR%PHOTabc(icnt(3),:)=C 
-      CASE ('PHOTMCM')
-        IF ( SIZE(C)<3 ) CALL ErrorMSG(iReac,Line1)
-        icnt(4)=icnt(4)+1; iR%iPHOTmcm(icnt(4))=iReac; iR%PHOTmcm(icnt(4),:)=C 
-      CASE ('PHOTAB')
-        IF ( SIZE(C)<2 ) CALL ErrorMSG(iReac,Line1)
-        icnt(2)=icnt(2)+1; iR%iPHOTab(icnt(2))=iReac;  iR%PHOTab(icnt(2),:)=C
-      CASE ('CONST')
-        IF ( SIZE(C)<1 ) CALL ErrorMSG(iReac,Line1)
       CASE ('$RO2_1','$RO2_2','$RO2_3','$RO2_4','$RO2_5','$RO2_6','$RO2_7','$RO2_8','$RO2_9')
         icntFAC(11)=icntFAC(11)+1
         iR%iFAC_RO2c(icntFAC(11)) = iReac
         iR%cFAC_RO2c(icntFAC(11)) = ICHAR(Factor(6:6)) - ICHAR('0')
         hasRO2c(iR%cFAC_RO2c(icntFAC(11))) = .TRUE.
-        icnt(1)=icnt(1)+1; iR%iCONST(icnt(1))=iReac;   iR%CONST(icnt(1))=C(1)
-      CASE ('TEMP')
-        IF ( SIZE(C)<3 ) CALL ErrorMSG(iReac,Line1)
+    END SELECT
+  END SUBROUTINE Setup_iFACTOR
+
   !-----------------------------------------------------------
   ! --- Member lists of the peroxy-radical classes (factor $RO2_k).
   !     Data file blocks BEGIN_DATAPERO<k> / END_DATAPERO<k>: first line " nRO2: <count>", then one species per line.
@@ -3078,6 +3078,29 @@ MODULE Chemsys_Mod
     ALLOCATE(RO2c(SIZE(members)));  RO2c = members
   END SUBROUTINE Read_RO2_Classes
 
+
+  SUBROUTINE Setup_ReacParameter(iReac,icnt,TypeR,C,Line1)
+    REAL(dp), INTENT(IN) :: C(:)
+    CHARACTER(*),   INTENT(IN) :: TypeR
+    CHARACTER(*),   INTENT(IN) :: Line1
+    INTEGER,        INTENT(IN) :: iReac
+    INTEGER,        INTENT(INOUT) :: icnt(48)
+
+    SELECT CASE ( TRIM(TypeR) )
+      CASE ('PHOTABC')
+        IF ( SIZE(C)<3 ) CALL ErrorMSG(iReac,Line1)
+        icnt(3)=icnt(3)+1; iR%iPHOTabc(icnt(3))=iReac; iR%PHOTabc(icnt(3),:)=C 
+      CASE ('PHOTMCM')
+        IF ( SIZE(C)<3 ) CALL ErrorMSG(iReac,Line1)
+        icnt(4)=icnt(4)+1; iR%iPHOTmcm(icnt(4))=iReac; iR%PHOTmcm(icnt(4),:)=C 
+      CASE ('PHOTAB')
+        IF ( SIZE(C)<2 ) CALL ErrorMSG(iReac,Line1)
+        icnt(2)=icnt(2)+1; iR%iPHOTab(icnt(2))=iReac;  iR%PHOTab(icnt(2),:)=C
+      CASE ('CONST')
+        IF ( SIZE(C)<1 ) CALL ErrorMSG(iReac,Line1)
+        icnt(1)=icnt(1)+1; iR%iCONST(icnt(1))=iReac;   iR%CONST(icnt(1))=C(1)
+      CASE ('TEMP')
+        IF ( SIZE(C)<3 ) CALL ErrorMSG(iReac,Line1)
         icnt(46)=icnt(46)+1; iR%iTEMP(icnt(46))=iReac; iR%TEMP(icnt(46),:)=C 
       CASE ('TEMP1')
         IF ( SIZE(C)<2 ) CALL ErrorMSG(iReac,Line1)
@@ -3627,18 +3650,18 @@ MODULE Chemsys_Mod
       DropletClasses%wetRadius = get_wet_radii(LWCs=LWC_array(tBegin))
     END IF
 
-    ! add given initial values (in mol/l)
-    DO i = 1, ns_AQUA
-      IF ( Ini_AqSpc(i)>2.0e-16_dp ) THEN
-        DropletClasses%Conc(:, i) = DropletClasses%Conc(:, i) + Ini_AqSpc(i)*LWC_array(tBegin)*mol2part
-      END IF
-    END DO
-
-    ! multiply with number of droplets in droplet class
+    ! AFRAC values are for one droplet. mol/L initials below are already per m3 of air.
     DO i = 1 , nDropletClasses
       DO j = 1, bAs(2)-bAs(1)+1
         IF (DropletClasses%Conc(i, j)>1.E-15_dp) DropletClasses%Conc(i, j) = Number0_m3(i) * DropletClasses%Conc(i, j)
       END DO
+    END DO
+
+    ! add given initial values (in mol/l). LWC*mol2part makes molec/cm3 of air. Do not multiply by droplet number.
+    DO i = 1, ns_AQUA
+      IF ( Ini_AqSpc(i)>2.0e-16_dp ) THEN
+        DropletClasses%Conc(:, i) = DropletClasses%Conc(:, i) + Ini_AqSpc(i)*LWC_array(tBegin)*mol2part
+      END IF
     END DO
 
     DropletClasses%Number0 = DropletClasses%Number
