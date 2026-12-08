@@ -30,6 +30,8 @@ MODULE InitRoutines_Mod
                            & activation_radius, DropletClassPrint, switch_updraft_velocity,&
                            & Reduction, RedCtrlFile, ReduceOnly, FluxLabel,             &
                            & IssaEps_Red, IssaRed_TStart, IssaRed_TEnd, IssaNScreenWindows, &
+                           & IssaPairMean, IssaSlideLen, IssaSinkClosure, IssaNetReversible, IssaPoolValuation, &
+                           & IssaImplicitHp, IssaCycleOwnSpecies, &
                            & Error_Species, Error_PI_Safe, Error_PI_Alpha,      &
                            & Error_PI_Beta, Error_PI_FMin, Error_PI_FMax
 
@@ -109,7 +111,14 @@ MODULE InitRoutines_Mod
       NAMELIST /ISSA_RED/  IssaEps_Red,  &
       &                    IssaRed_TStart,&
       &                    IssaRed_TEnd, &
-      &                    IssaNScreenWindows
+      &                    IssaNScreenWindows, &
+      &                    IssaPairMean, &
+      &                    IssaSlideLen, &
+      &                    IssaSinkClosure, &
+      &                    IssaNetReversible, &
+      &                    IssaPoolValuation, &
+      &                    IssaImplicitHp, &
+      &                    IssaCycleOwnSpecies
 
 !
 !===================================================================
@@ -366,6 +375,13 @@ MODULE InitRoutines_Mod
       IssaRed_TStart = -1.0_dp
       IssaRed_TEnd   = -1.0_dp
       IssaNScreenWindows = 0
+      IssaPairMean = 0
+      IssaSlideLen = 0
+      IssaSinkClosure = 0
+      IssaNetReversible = 0
+      IssaPoolValuation = 0
+      IssaImplicitHp = 0
+      IssaCycleOwnSpecies = 0
       READ(RunUnit,ISSA_RED,IOSTAT=io_stat,IOMSG=io_msg)
       ! io_stat < 0 = end-of-file or namelist not present: optional, ignore.
       ! io_stat > 0 = real parse error.

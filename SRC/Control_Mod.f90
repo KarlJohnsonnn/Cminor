@@ -125,6 +125,19 @@
       REAL(dp) :: IssaRed_TStart = -1.0_dp   ! ISSA analysis window start [h]
       REAL(dp) :: IssaRed_TEnd   = -1.0_dp   ! ISSA analysis window end   [h]
       INTEGER  :: IssaNScreenWindows = 0    ! 0 = every dump; N>0 = N equal-time windows
+      INTEGER  :: IssaPairMean = 0          ! 0 = |r2-r1|/h ; 1 = mean of |r| on those two dumps
+      INTEGER  :: IssaSlideLen = 0          ! N>1: mean of N consecutive signed rates, one screen per dump
+      INTEGER  :: IssaSinkClosure = 0       ! 0 = educts only; 1 = also screen sinkless products
+      INTEGER  :: IssaNetReversible = 0     ! 0 = keep every DISS pair; 1 = non-electrolytic DISS pairs by net rate
+                                            !     (Mauersberger 2005 rule); 2 = rule tested on the screened species only
+                                            !     3 = as 2, and phase transfers (HENRY) follow rule 2 as well
+      INTEGER  :: IssaPoolValuation = 0     ! 0 = f,g per species; 1 = f,g per acid/base pool (sum variable)
+      INTEGER  :: IssaImplicitHp = 0        ! 0 = Hp and OHm screened like any species; 1 = Hp and OHm are not
+                                            !     screened (Mauersberger 2005, Sect. 3.2: H+ from electroneutrality);
+                                            !     DISS pairs with no active species other than Hp/OHm are kept
+      INTEGER  :: IssaCycleOwnSpecies = 0   ! 0 = every cyclic group is a valuation group for every species;
+                                            !     1 = only for the species on its own cycle; for the other species
+                                            !     its reactions are valued with the non-cyclic remainder
 
 !-----------------------------------------------------------------
 !---  Times
