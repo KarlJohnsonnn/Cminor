@@ -39,7 +39,7 @@ MODULE Chemsys_Mod
                              & tEnd, HOUR, hourday, iDate, rlat, rlon, rho_parcel, TWO,   &
                              & phSet, nD_Ptr_spc, nD_Ptr_KAT, nD_Ptr_reacs, nNcdfEmiss,   &
                              & activation_radius, rTHREE, LWCLevelmin, LWCLevelmax,       &
-                             & adiabatic_parcel, DropletClassPrint, DatPolicy
+                             & adiabatic_parcel, DropletClassPrint, DatPolicy, RO2Pool
    
   USE Reac_Mod           ! ONLY: nearly all of reac_mod.. 
    
@@ -162,6 +162,9 @@ MODULE Chemsys_Mod
   TYPE(Reaction_T), POINTER :: Current
   TYPE(ReactionStruct_T), ALLOCATABLE :: ReactionSystem(:)
   TYPE(ListReaction_T), ALLOCATABLE :: CompleteReactionList(:)
+  ! Species index (gas, aqueous) that is an educt of at least one reaction as written.
+  ! Set by Set_EductMask for RO2Pool = 'educts'.
+  LOGICAL, ALLOCATABLE :: isEductSpc(:)
   !
   !
   REAL(dp), ALLOCATABLE :: Emis(:)          & ! emission values
@@ -1474,7 +1477,7 @@ MODULE Chemsys_Mod
         slash = INDEX(SpeciesName,'_')
         IF ( slash>0 ) SpeciesName(slash:slash)='/'
         
-        IF (PositionSpeciesAll(SpeciesName) > 0) THEN
+        IF ( InRO2Pool(SpeciesName) ) THEN
           i = i + 1
           RO2(i) = PositionSpeciesAll(SpeciesName)
         END IF
@@ -1507,12 +1510,20 @@ MODULE Chemsys_Mod
         &              End='END_DATARO2aq',             &
         &              Name1=SpeciesName)
         IF (Back) EXIT
-        IF (PositionSpeciesALL(SpeciesName)>0) THEN
+        IF ( InRO2Pool(SpeciesName) ) THEN
           i = i + 1
           RO2aq(i)=PositionSpeciesAll(SpeciesName)
         END IF
       END DO
       CALL CompressIntegerArray(RO2aq); nRO2aq = SIZE(RO2aq)
+    END IF
+
+    IF ( RO2Pool=='educts' .AND. (hasRO2 .OR. hasRO2aq .OR. ANY(hasRO2c)) ) THEN
+      WRITE(*,'(A)',ADVANCE='NO') '  RO2 pool restricted to educts: '
+      IF ( hasRO2 )       WRITE(*,'(A,I0)',ADVANCE='NO') ' RO2 ', nRO2
+      IF ( hasRO2aq )     WRITE(*,'(A,I0)',ADVANCE='NO') ' RO2aq ', nRO2aq
+      IF ( ANY(hasRO2c) ) WRITE(*,'(A,I0)',ADVANCE='NO') ' RO2 classes ', SIZE(RO2c)
+      WRITE(*,*)
     END IF
 
     CALL CloseIniFile
@@ -3033,6 +3044,36 @@ MODULE Chemsys_Mod
   END SUBROUTINE Setup_iFACTOR
 
   !-----------------------------------------------------------
+  ! --- Pool membership of a radical listed in a .dat RO2 block: it must be in the
+  !     mechanism and, for RO2Pool = 'educts', an educt of at least one reaction as
+  !     written (left-hand side), i.e. it still has a sink. A radical that lost all its
+  !     sinks in a reduced mechanism would otherwise accumulate and inflate the sum.
+  FUNCTION InRO2Pool(SpeciesName) RESULT(inPool)
+    CHARACTER(*), INTENT(IN) :: SpeciesName
+    LOGICAL :: inPool
+    INTEGER :: iPos
+
+    iPos   = PositionSpeciesAll(SpeciesName)
+    inPool = iPos > 0
+    IF ( .NOT. inPool .OR. RO2Pool/='educts' ) RETURN
+    IF ( .NOT. ALLOCATED(isEductSpc) ) CALL Set_EductMask
+    inPool = .FALSE.
+    IF ( iPos <= SIZE(isEductSpc) ) inPool = isEductSpc(iPos)
+  END FUNCTION InRO2Pool
+
+  SUBROUTINE Set_EductMask
+    INTEGER :: iR, j, iPos
+
+    ALLOCATE(isEductSpc(ns_GAS+ns_AQUA));  isEductSpc = .FALSE.
+    DO iR = 1, SIZE(ReactionSystem)
+      DO j = 1, SIZE(ReactionSystem(iR)%Educt)
+        iPos = PositionSpeciesAll(ReactionSystem(iR)%Educt(j)%Species)
+        IF ( iPos>0 .AND. iPos<=SIZE(isEductSpc) ) isEductSpc(iPos) = .TRUE.
+      END DO
+    END DO
+  END SUBROUTINE Set_EductMask
+
+  !-----------------------------------------------------------
   ! --- Member lists of the peroxy-radical classes (factor $RO2_k).
   !     Data file blocks BEGIN_DATAPERO<k> / END_DATAPERO<k>: first line " nRO2: <count>", then one species per line.
   SUBROUTINE Read_RO2_Classes
@@ -3063,7 +3104,7 @@ MODULE Chemsys_Mod
         IF ( Back ) EXIT
         slash = INDEX(SpeciesName,'_')
         IF ( slash>0 ) SpeciesName(slash:slash)='/'
-        IF ( PositionSpeciesAll(SpeciesName) > 0 ) THEN
+        IF ( InRO2Pool(SpeciesName) ) THEN
           i = i + 1
           IF ( i <= SIZE(tmp) ) tmp(i) = PositionSpeciesAll(SpeciesName)
         END IF

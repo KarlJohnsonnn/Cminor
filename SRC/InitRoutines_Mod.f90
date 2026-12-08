@@ -18,7 +18,7 @@ MODULE InitRoutines_Mod
 !==================================================
       USE Control_Mod, ONLY: RunFile, RunUnit, SysFile, ATolGas, ATolAqua, ATolTemp,    &
                            & LABEL, ChemFile, ConcDataPrint, ConstLWC, T_parcel, milli, &
-                           & DataFile, DatPolicy, Dust, Atolq, AtolRho, Atolz, AtolWaterMass,      &
+                           & DataFile, DatPolicy, RO2Pool, Dust, Atolq, AtolRho, Atolz, AtolWaterMass,      &
                            & error_est, Error_Ctrl, iNorm, iCtrl, Error_KPP_Rej,        &
                            & FluxDataPrint, iDate, rho_parcel, rho_parcel0,  &
                            & InitFile, LWCConst, updraft_velocity, q_parcel, V_parcel0, &
@@ -59,6 +59,7 @@ MODULE InitRoutines_Mod
       &                 InitFile ,   &
       &                 MWFile ,     &
       &                 DatPolicy ,  &
+      &                 RO2Pool ,    &
       &                 RedCtrlFile ,&
       &                 FluxLabel
 
@@ -180,6 +181,11 @@ MODULE InitRoutines_Mod
       END DO
       IF ( DatPolicy/='stop' .AND. DatPolicy/='warn' ) THEN
         WRITE(*,*) "  DatPolicy must be 'stop' or 'warn'. Got: ", TRIM(DatPolicy)
+        STOP
+      END IF
+      RO2Pool = ADJUSTL(RO2Pool)
+      IF ( RO2Pool/='all' .AND. RO2Pool/='educts' ) THEN
+        WRITE(*,*) "  RO2Pool must be 'all' or 'educts'. Got: ", TRIM(RO2Pool)
         STOP
       END IF
 

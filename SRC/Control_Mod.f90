@@ -35,6 +35,10 @@
 &                    , RedCtrlFile  = ''            ! Reduction control file
 
       CHARACTER(80) :: DatPolicy    = 'warn'      ! 'stop' or 'warn' for missing .dat species data
+      ! Members of the peroxy-radical sums ($RO2, $RO2aq, $RO2_k) read from the .dat lists.
+      ! 'all': every listed radical in the mechanism. 'educts': only radicals that are an
+      ! educt of at least one reaction, i.e. still have a sink (restricted pool, reduced mechanisms).
+      CHARACTER(8)  :: RO2Pool      = 'all'
       CHARACTER(80) :: ODEsolver    = ''          ! Method for Rosenbrock Integration
       CHARACTER(80) :: FluxLabel    = ''          ! LABEL of prior full run (for ReduceOnly flux lookup)
 
