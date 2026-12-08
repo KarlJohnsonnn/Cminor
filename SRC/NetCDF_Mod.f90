@@ -19,7 +19,7 @@ MODULE NetCDF_Mod
                        & nNcdfAqua, nNcdfEmiss, rlat, rlon, iNcdfAqua, iNcdfAqua2, iNcdfEmiss, &
                        & iNcdfGas, iNcdfGas2, Pi34, rTHREE, UnitGas,       &
                        & nNcdfGas, nD_Ptr_spc, mega, iNCout_A_l_Ptr, &
-                       & adiabatic_parcel
+                       & adiabatic_parcel, iDate
   !
   IMPLICIT NONE
 
@@ -106,6 +106,7 @@ MODULE NetCDF_Mod
     INTEGER            :: rec_dimid
     !    ============================================================
     CHARACTER(LenName) :: tmpName
+    CHARACTER(6)       :: date_str
     INTEGER            :: iDiagSpc
     !
     NetCDF%iTime = 0
@@ -146,6 +147,7 @@ MODULE NetCDF_Mod
   
       CALL check_name_slash(Diag_Name(j))
       CALL check_name_bracket(Diag_Name(j))
+      CALL check_name_ncdf(Diag_Name(j))
       iNCout_G = [iNCout_G, j]
     END DO
   
@@ -163,6 +165,7 @@ MODULE NetCDF_Mod
         Diag_Name(j)     = TRIM(tmpName)//'_l'
         Diag_LongName(j) = TRIM(tmpName)//'AQUA'
         DIAG_UNITS(j)    = "mol/l"
+        CALL check_name_ncdf(Diag_Name(j))
         iNCout_A_l  = [iNCout_A_l, j]
 
         ! this has to be here to capture the mol/l index (not mol/m3) 
@@ -179,6 +182,7 @@ MODULE NetCDF_Mod
   
         CALL check_name_slash(Diag_Name(j))
         CALL check_name_bracket(Diag_Name(j))
+        CALL check_name_ncdf(Diag_Name(j))
       END DO
     END DO
 
@@ -404,6 +408,8 @@ MODULE NetCDF_Mod
     ! --  End define mode
     ! ============================================================
     !
+    WRITE(date_str,'(I6.6)') iDate
+    CALL check( NF90_PUT_ATT(ncid, NF90_GLOBAL, "iDate", date_str) )
     CALL check( NF90_ENDDEF( ncid ) )
     !
     ! ============================================================
@@ -418,6 +424,27 @@ MODULE NetCDF_Mod
     ! ============================================================
     CONTAINS
     !  
+    ! Classic NetCDF names allow letters, digits, and _ @ + - . only.
+    ! MCM SMILES use = ( ) [ ] * # / \. Those characters become '_'.
+    SUBROUTINE check_name_ncdf(Name)
+      CHARACTER(*), INTENT(INOUT) :: Name
+      INTEGER :: i
+      CHARACTER(1) :: c
+      DO i = 1, LEN_TRIM(Name)
+        c = Name(i:i)
+        IF ( .NOT. ( &
+          & (c >= 'A' .AND. c <= 'Z') .OR. (c >= 'a' .AND. c <= 'z') .OR. &
+          & (c >= '0' .AND. c <= '9') .OR. &
+          & c == '_' .OR. c == '@' .OR. c == '+' .OR. c == '-' .OR. c == '.' &
+          & ) ) Name(i:i) = '_'
+      END DO
+      c = Name(1:1)
+      IF ( .NOT. ( &
+        & (c >= 'A' .AND. c <= 'Z') .OR. (c >= 'a' .AND. c <= 'z') .OR. &
+        & (c >= '0' .AND. c <= '9') .OR. c == '_' &
+        & ) ) Name = '_'//TRIM(Name)
+    END SUBROUTINE check_name_ncdf
+
     ! Check if species name contains slashes, if -> replace all '/' with '_'
     SUBROUTINE check_name_slash(Name)
       CHARACTER(100) :: Name

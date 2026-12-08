@@ -19,7 +19,8 @@ MODULE InitRoutines_Mod
       USE Control_Mod, ONLY: RunFile, RunUnit, SysFile, ATolGas, ATolAqua, ATolTemp,    &
                            & LABEL, ChemFile, ConcDataPrint, ConstLWC, T_parcel, milli, &
                            & DataFile, DatPolicy, Dust, Atolq, AtolRho, Atolz, AtolWaterMass,      &
-                           & error_est, FluxDataPrint, iDate, rho_parcel, rho_parcel0,  &
+                           & error_est, Error_Ctrl, iNorm, iCtrl, Error_KPP_Rej,        &
+                           & FluxDataPrint, iDate, rho_parcel, rho_parcel0,  &
                            & InitFile, LWCConst, updraft_velocity, q_parcel, V_parcel0, &
                            & LWCLevelMin, LWCLevelMax, MatrixPrint, MaxStp, WaitBar,    &
                            & minStp, MWFile, nDropletClasses, NetCdfFile, NetCdfPrint,  &
@@ -34,7 +35,8 @@ MODULE InitRoutines_Mod
                            & IssaImplicitHp, IssaCycleOwnSpecies, &
                            & IssaDrgep, IssaDrgepLimit, IssaDrgepStride, IssaDrgepNReac, &
                            & Error_Species, Error_PI_Safe, Error_PI_Alpha,      &
-                           & Error_PI_Beta, Error_PI_FMin, Error_PI_FMax
+                           & Error_PI_Beta, Error_PI_FMin, Error_PI_FMax,       &
+                           & LinAlg, CLASSIC, EXTENDED, LUReuse, LUReuseFac
 
       USE Meteo_Mod,   ONLY: R, molw_air, qsatw, H2O, RefRH, N2, O2, RefM_dry, RefO2,   &
                            & H2, RefH2, RefH2O, RefM, RefTemp, RefPressure, esatw,      &
@@ -92,13 +94,18 @@ MODULE InitRoutines_Mod
       &                    maxStp ,       &
       &                    ODEsolver ,    &
       &                    Error_Est ,    &
+      &                    Error_Ctrl ,   &
+      &                    Error_KPP_Rej, &
       &                    Error_Species, &
       &                    Error_PI_Safe, &
       &                    Error_PI_Alpha,&
       &                    Error_PI_Beta, &
       &                    Error_PI_FMin, &
       &                    Error_PI_FMax, &
-      &                    Ordering
+      &                    Ordering,      &
+      &                    LinAlg,        &
+      &                    LUReuse,       &
+      &                    LUReuseFac
 
       NAMELIST /OUTPUT/  NetCdfFile ,       &
       &                  StpNetcdf ,        &
@@ -294,7 +301,9 @@ MODULE InitRoutines_Mod
       Atolq       = 1.0e-6_dp   ! Absolute tolerance for mixing ratio
       Atolz       = 1.0e-1_dp   ! Absolute tolerance for height z
       AtolRho     = 1.0e-4_dp   ! Absolute tolerance for parcel density
-      Error_Est      = 2         ! 1 = max, 2 = RMS, 3 = PI controller on the RMS
+      Error_Est      = 2         ! 1 max, 2 RMS, 3 legacy RMS+PI, 4 mean of squares
+      Error_Ctrl     = 0         ! 0 legacy, 1 Cminor, 2 PI, 3 KPP
+      Error_KPP_Rej  = 0.1_dp
       Error_Species  = 'all'     ! 'all' or 'diag' (BEGIN_DIAG)
       Error_PI_Safe  = 0.9_dp
       Error_PI_Alpha = 0.7_dp
@@ -305,6 +314,11 @@ MODULE InitRoutines_Mod
       maxStp      = 250.0_dp    ! maximum timestep of ROW method in [sec]
       ODEsolver   = 'Rodas3'    ! ROW scheme
       Ordering    = .TRUE.      ! sparse LU, no numerical pivoting
+      LinAlg      = 'cl'        ! 'cl' classic Jacobian, 'ex' extended matrix
+      CLASSIC     = .TRUE.
+      EXTENDED    = .FALSE.
+      LUReuse     = 0
+      LUReuseFac  = 1.3_dp
 
 !--- Read NUMERICS namelist
       READ(RunUnit,NUMERICS,IOSTAT=io_stat,IOMSG=io_msg)
@@ -315,9 +329,68 @@ MODULE InitRoutines_Mod
         WRITE(*,*) '  Error_Species must be "all" or "diag", got: ', TRIM(Error_Species)
         STOP
       END IF
-      IF ( Error_Est < 1 .OR. Error_Est > 3 ) THEN
-        WRITE(*,*) '  Error_Est must be 1 (max), 2 (RMS) or 3 (PI on RMS).'
+      IF ( Error_Est < 1 .OR. Error_Est > 4 ) THEN
+        WRITE(*,*) '  Error_Est must be 1 (max), 2 (RMS), 3 (legacy RMS+PI) or 4 (mean of squares).'
         STOP
+      END IF
+      IF ( Error_Ctrl < 0 .OR. Error_Ctrl > 3 ) THEN
+        WRITE(*,*) '  Error_Ctrl must be 0 (legacy), 1 (Cminor), 2 (PI) or 3 (KPP).'
+        STOP
+      END IF
+      IF ( Error_Ctrl == 0 ) THEN
+        IF ( Error_Est == 1 ) THEN
+          iNorm = 1
+          iCtrl = 1
+        ELSE IF ( Error_Est == 3 ) THEN
+          iNorm = 2
+          iCtrl = 2
+        ELSE IF ( Error_Est == 4 ) THEN
+          iNorm = 4
+          iCtrl = 1
+        ELSE
+          iNorm = 2
+          iCtrl = 1
+        END IF
+      ELSE
+        IF ( Error_Est == 3 ) THEN
+          WRITE(*,*) '  Error_Est=3 is the legacy PI switch. Use Error_Est=2 and Error_Ctrl=2.'
+          STOP
+        END IF
+        iNorm = Error_Est
+        iCtrl = Error_Ctrl
+      END IF
+      IF ( Error_KPP_Rej <= ZERO .OR. Error_KPP_Rej > 1.0_dp ) THEN
+        WRITE(*,*) '  Error_KPP_Rej must lie in (0, 1].'
+        STOP
+      END IF
+      CALL Lower_Case(LinAlg)
+      IF ( LinAlg == 'cl' ) THEN
+        CLASSIC  = .TRUE.
+        EXTENDED = .FALSE.
+      ELSE IF ( LinAlg == 'ex' ) THEN
+        CLASSIC  = .FALSE.
+        EXTENDED = .TRUE.
+      ELSE
+        WRITE(*,*) '  LinAlg must be "cl" or "ex", got: ', TRIM(LinAlg)
+        STOP
+      END IF
+      IF ( LUReuse /= 0 .AND. LUReuse /= 1 ) THEN
+        WRITE(*,*) '  LUReuse must be 0 or 1.'
+        STOP
+      END IF
+      IF ( LUReuse == 1 ) THEN
+        IF ( EXTENDED ) THEN
+          WRITE(*,*) '  LUReuse=1 keeps the classic factor. LinAlg must be "cl".'
+          STOP
+        END IF
+        IF ( INDEX(ODEsolver, 'Ros34PW2') == 0 ) THEN
+          WRITE(*,*) '  LUReuse=1 is for Ros34PW2 (a W-method).'
+          STOP
+        END IF
+        IF ( LUReuseFac <= 1.0_dp ) THEN
+          WRITE(*,*) '  LUReuseFac must be greater than 1.'
+          STOP
+        END IF
       END IF
       IF ( Error_PI_Safe <= ZERO .OR. Error_PI_FMin <= ZERO .OR. Error_PI_FMax <= Error_PI_FMin ) THEN
         WRITE(*,*) '  PI controller factors must satisfy 0 < FMin < FMax and Safe > 0.'

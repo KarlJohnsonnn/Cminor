@@ -30,7 +30,7 @@ MODULE Sparse_Mod
   USE UniRnk_Mod,  ONLY: unirnk
   USE Control_Mod, ONLY: nDropletClasses, ZERO, combustion, ONE,     &
                        & nD_spc, nD_Ptr_spc, nD_reac, nD_Ptr_reacs,  &
-                       & milli, adiabatic_parcel
+                       & milli, adiabatic_parcel, EXTENDED
   !
   USE Reac_Mod,    ONLY: nDIM, nreac, nspc
   !
@@ -91,7 +91,14 @@ MODULE Sparse_Mod
   TYPE(CSR_Matrix_T) :: Jac_CC
 
   TYPE(CSR_Matrix_T) :: Miter
-  TYPE(CSR_Matrix_T) :: LU_Miter                    
+  TYPE(CSR_Matrix_T) :: LU_Miter
+  !
+  ! Unit-stride numeric LU for nDropletClasses>1. Built once, reused every factor.
+  ! LU%Val stays packed: SetLUvaluesCL and SolveSparse_ValPtr index it with ValPtr.
+  INTEGER, ALLOCATABLE :: uLU_is_nd(:)
+  INTEGER, ALLOCATABLE :: uLU_ug_ptr(:), uLU_ua_ptr(:)
+  INTEGER, ALLOCATABLE :: uLU_ug_k(:), uLU_ug_kk(:), uLU_ua_k(:), uLU_ua_kk(:)
+  REAL(dp), ALLOCATABLE :: uLU_vs(:), uLU_vd(:,:)
   !
 
   INTERFACE OPERATOR(*)
@@ -339,8 +346,14 @@ MODULE Sparse_Mod
 
     CSR = New_CSR(SpRow%n,SpRow%m,SpRow%nnz)
 
-    ALLOCATE(CSR%DiagPtr(nDIM))
-    ALLOCATE(CSR%DiagPtr_P(nDIM))
+    ! Extended LU is (nreac+nspc); classic diagonal pointers stay species-sized.
+    IF ( EXTENDED ) THEN
+      ALLOCATE(CSR%DiagPtr(SpRow%n))
+      ALLOCATE(CSR%DiagPtr_P(SpRow%n))
+    ELSE
+      ALLOCATE(CSR%DiagPtr(nDIM))
+      ALLOCATE(CSR%DiagPtr_P(nDIM))
+    END IF
     CSR%DiagPtr   = -11
     CSR%DiagPtr_P = -11
 
@@ -375,6 +388,12 @@ MODULE Sparse_Mod
 
     ! permutate pointer to diagonal, rate and conc entries
     CSR%DiagPtr_P = CSR%DiagPtr( CSR%Permu )
+    IF ( EXTENDED ) THEN
+      ALLOCATE(CSR%DiagPtr_R(nreac))
+      ALLOCATE(CSR%DiagPtr_C(nspc))
+      CSR%DiagPtr_R = CSR%DiagPtr_P(1:nreac)
+      CSR%DiagPtr_C = CSR%DiagPtr_P(nreac+1:nreac+nspc)
+    END IF
     CSR%nnz = SpRow%nnz
   END FUNCTION RowColD_to_CSR
 
@@ -710,7 +729,7 @@ MODULE Sparse_Mod
       A%len=2*A%len
       ALLOCATE(A%ColInd(A%len))
       A%ColInd(1:A%ep)=iWork(1:A%ep)
-      DEALLOCATE(iWork)  
+      DEALLOCATE(iWork)
     END IF
   END SUBROUTINE Insert_SpRowColD
   !
@@ -1495,6 +1514,43 @@ MODULE Sparse_Mod
     END IF
   END SUBROUTINE BuildSymbolicClassicMatrix
   !
+  ! Gas-box reaction-space matrix. Rows 1:nreac, then species.
+  !   | 1      gamma*A |
+  !   | BAT    1       |
+  ! Diagonals are overwritten each step (1/r and y/h). No temperature row.
+  SUBROUTINE BuildSymbolicExtendedMatrix(EX, A, BAT, g)
+    TYPE(CSR_Matrix_T), INTENT(OUT) :: EX
+    TYPE(CSR_Matrix_T), INTENT(IN)  :: A, BAT
+    REAL(dp),           INTENT(IN)  :: g
+
+    INTEGER :: i, ndim, nnzBig, from, to
+
+    ndim   = A%m + BAT%m
+    nnzBig = (A%RowPtr(A%m+1) - 1) + (BAT%RowPtr(BAT%m+1) - 1) + A%m + BAT%m
+    EX = New_CSR(ndim, ndim, nnzBig)
+    ALLOCATE(EX%DiagPtr(ndim))
+    EX%DiagPtr = -13
+
+    DO i = 1, A%m
+      EX%RowPtr(i+1) = EX%RowPtr(i) + (A%RowPtr(i+1) - A%RowPtr(i)) + 1
+      from = A%RowPtr(i)
+      to   = A%RowPtr(i+1) - 1
+      EX%ColInd(EX%RowPtr(i):EX%RowPtr(i+1)-1) = [ i, A%m + A%ColInd(from:to) ]
+      ! Value sits at the nonzero. AtCSol indexed A%Val by column number.
+      EX%Val(EX%RowPtr(i):EX%RowPtr(i+1)-1) = [ ONE, g * A%Val(from:to) ]
+      EX%DiagPtr(i) = EX%RowPtr(i)
+    END DO
+
+    DO i = 1, BAT%m
+      EX%RowPtr(A%m+i+1) = EX%RowPtr(A%m+i) + (BAT%RowPtr(i+1) - BAT%RowPtr(i)) + 1
+      from = BAT%RowPtr(i)
+      to   = BAT%RowPtr(i+1) - 1
+      EX%ColInd(EX%RowPtr(A%m+i):EX%RowPtr(A%m+i+1)-1) = [ BAT%ColInd(from:to), A%m+i ]
+      EX%Val(EX%RowPtr(A%m+i):EX%RowPtr(A%m+i+1)-1) = [ BAT%Val(from:to), ONE ]
+      EX%DiagPtr(A%m+i) = EX%RowPtr(A%m+i+1) - 1
+    END DO
+  END SUBROUTINE BuildSymbolicExtendedMatrix
+  !
   !
   PURE SUBROUTINE SetLUvaluesCL(LU,A,Permu)
     !
@@ -1506,7 +1562,17 @@ MODULE Sparse_Mod
     LU%Val = ZERO
     LU%Val( Permu ) = A%Val
     !
-  END SUBROUTINE SetLUvaluesCL 
+  END SUBROUTINE SetLUvaluesCL
+  !
+  ! Restore gamma*A and BAT, then write the step diagonals 1/r and y/h.
+  PURE SUBROUTINE SetLUvaluesEX(LU, invD_r, D_c, FixValues)
+    TYPE(CSR_Matrix_T), INTENT(INOUT) :: LU
+    REAL(dp),           INTENT(IN)    :: invD_r(:), D_c(:), FixValues(:)
+
+    LU%Val = FixValues
+    LU%Val( LU%DiagPtr_R ) = invD_r
+    LU%Val( LU%DiagPtr_C ) = D_c
+  END SUBROUTINE SetLUvaluesEX 
   !
   ! Permutes the values in Miter and writes it to LU structur of Miter
   ! Permutation vector is generated in this routine
@@ -1938,6 +2004,249 @@ MODULE Sparse_Mod
     END DO
   END DO
   END SUBROUTINE SparseLU_ValPtr
+  !
+  ! Same numeric loops as lu_uniform in DOC/optimizations/lu_bench/lu_nd8.f90.
+  ! Copies packed LU%Val into length-1 vs and vd(nD, nnz), class index first,
+  ! then copies the factors back. The solve still reads the packed array.
+  SUBROUTINE SparseLU_Uniform(A)
+    TYPE(CSR_Matrix_T), INTENT(INOUT) :: A
+    INTEGER :: nd, nnz, jj, p, nval
+
+    IF (.NOT. ALLOCATED(uLU_vs)) CALL Init_Uniform_LU(A)
+    nd  = nDropletClasses
+    nnz = A%RowPtr(A%n+1) - 1
+    DO jj = 1, nnz
+      p    = A%ValPtr(jj)
+      nval = A%ValPtr(jj+1) - p
+      IF (nval == 1) THEN
+        uLU_vs(jj) = A%Val(p)
+      ELSE
+        uLU_vd(1:nd, jj) = A%Val(p:p+nd-1)
+      END IF
+    END DO
+    CALL LU_Uniform_Kernel(A%n, nd, A%RowPtr, A%ColInd, A%DiagPtr, uLU_is_nd,      &
+                         & uLU_ug_ptr, uLU_ua_ptr, uLU_ug_k, uLU_ug_kk,             &
+                         & uLU_ua_k, uLU_ua_kk, uLU_vs, uLU_vd)
+    DO jj = 1, nnz
+      p    = A%ValPtr(jj)
+      nval = A%ValPtr(jj+1) - p
+      IF (nval == 1) THEN
+        A%Val(p) = uLU_vs(jj)
+      ELSE
+        A%Val(p:p+nd-1) = uLU_vd(1:nd, jj)
+      END IF
+    END DO
+  END SUBROUTINE SparseLU_Uniform
+  !
+  SUBROUTINE Init_Uniform_LU(A)
+    TYPE(CSR_Matrix_T), INTENT(IN) :: A
+    INTEGER :: n, nnz, nd, i, j, jj, kk, k, ng, naq, nval, expect
+    INTEGER :: len_ij, len_jj, len_ik, len_jk
+    INTEGER :: n_other, n_div_bad
+    INTEGER :: n_aq_row_gas_piv, n_gas_piv_aq_u
+
+    n   = A%n
+    nnz = A%RowPtr(n+1) - 1
+    nd  = nDropletClasses
+    ALLOCATE(uLU_is_nd(n))
+    DO i = 1, n
+      IF (nD_spc(A%InvPer(i))) THEN
+        uLU_is_nd(i) = 1
+      ELSE
+        uLU_is_nd(i) = 0
+      END IF
+    END DO
+
+    ! U of each pivot, split by column species, so the numeric loops have no length test.
+    ALLOCATE(uLU_ug_ptr(n+1), uLU_ua_ptr(n+1))
+    uLU_ug_ptr(1) = 1
+    uLU_ua_ptr(1) = 1
+    DO j = 1, n
+      ng  = 0
+      naq = 0
+      DO kk = A%DiagPtr(j)+1, A%RowPtr(j+1)-1
+        IF (uLU_is_nd(A%ColInd(kk)) == 1) THEN
+          naq = naq + 1
+        ELSE
+          ng = ng + 1
+        END IF
+      END DO
+      uLU_ug_ptr(j+1) = uLU_ug_ptr(j) + ng
+      uLU_ua_ptr(j+1) = uLU_ua_ptr(j) + naq
+    END DO
+    ALLOCATE(uLU_ug_k(MAX(uLU_ug_ptr(n+1)-1, 0)), uLU_ug_kk(MAX(uLU_ug_ptr(n+1)-1, 0)))
+    ALLOCATE(uLU_ua_k(MAX(uLU_ua_ptr(n+1)-1, 0)), uLU_ua_kk(MAX(uLU_ua_ptr(n+1)-1, 0)))
+    ng  = 0
+    naq = 0
+    DO j = 1, n
+      DO kk = A%DiagPtr(j)+1, A%RowPtr(j+1)-1
+        k = A%ColInd(kk)
+        IF (uLU_is_nd(k) == 1) THEN
+          naq = naq + 1
+          uLU_ua_k(naq)  = k
+          uLU_ua_kk(naq) = kk
+        ELSE
+          ng = ng + 1
+          uLU_ug_k(ng)  = k
+          uLU_ug_kk(ng) = kk
+        END IF
+      END DO
+    END DO
+
+    n_other  = 0
+    n_div_bad = 0
+    n_aq_row_gas_piv = 0
+    n_gas_piv_aq_u   = 0
+    DO i = 1, n
+      DO jj = A%RowPtr(i), A%DiagPtr(i)-1
+        j = A%ColInd(jj)
+        IF (uLU_is_nd(i) == 1 .OR. uLU_is_nd(j) == 1) THEN
+          len_ij = nd
+        ELSE
+          len_ij = 1
+        END IF
+        IF (uLU_is_nd(j) == 1) THEN
+          len_jj = nd
+        ELSE
+          len_jj = 1
+        END IF
+        IF (len_ij /= len_jj) n_div_bad = n_div_bad + 1
+        IF (uLU_is_nd(i) == 1 .AND. uLU_is_nd(j) == 0) n_aq_row_gas_piv = n_aq_row_gas_piv + 1
+        IF (uLU_is_nd(i) == 0 .AND. uLU_is_nd(j) == 0 .AND. uLU_ua_ptr(j+1) > uLU_ua_ptr(j)) &
+          n_gas_piv_aq_u = n_gas_piv_aq_u + 1
+        DO kk = A%DiagPtr(j)+1, A%RowPtr(j+1)-1
+          k = A%ColInd(kk)
+          IF (uLU_is_nd(i) == 1 .OR. uLU_is_nd(k) == 1) THEN
+            len_ik = nd
+          ELSE
+            len_ik = 1
+          END IF
+          IF (uLU_is_nd(j) == 1 .OR. uLU_is_nd(k) == 1) THEN
+            len_jk = nd
+          ELSE
+            len_jk = 1
+          END IF
+          IF (.NOT. ( (len_ik == 1 .AND. len_ij == 1 .AND. len_jk == 1) .OR. &
+                    & (len_ik == nd .AND. len_ij == nd .AND. len_jk == nd) .OR. &
+                    & (len_ik == 1 .AND. len_ij == nd .AND. len_jk == nd) )) THEN
+            n_other = n_other + 1
+          END IF
+        END DO
+      END DO
+    END DO
+    IF (n_other /= 0 .OR. n_div_bad /= 0 .OR. n_aq_row_gas_piv /= 0 .OR. n_gas_piv_aq_u /= 0) THEN
+      WRITE(*,*) '  SparseLU_Uniform: pattern is outside the unit-stride kernel.'
+      WRITE(*,*) '  other=', n_other, ' div_bad=', n_div_bad, &
+               & ' aq_row_gas_piv=', n_aq_row_gas_piv, ' gas_piv_aq_u=', n_gas_piv_aq_u
+      STOP
+    END IF
+
+    DO i = 1, n
+      DO jj = A%RowPtr(i), A%RowPtr(i+1)-1
+        nval = A%ValPtr(jj+1) - A%ValPtr(jj)
+        IF (uLU_is_nd(i) == 1 .OR. uLU_is_nd(A%ColInd(jj)) == 1) THEN
+          expect = nd
+        ELSE
+          expect = 1
+        END IF
+        IF (nval /= expect) THEN
+          WRITE(*,*) '  SparseLU_Uniform: ValPtr length does not match the class layout.'
+          STOP
+        END IF
+      END DO
+    END DO
+
+    ALLOCATE(uLU_vs(nnz), uLU_vd(nd, nnz))
+  END SUBROUTINE Init_Uniform_LU
+  !
+  PURE SUBROUTINE LU_Uniform_Kernel(n, nd, rowptr, colind, diag, is_nd, &
+                                  & ug_ptr, ua_ptr, ug_k, ug_kk, ua_k, ua_kk, vs, vd)
+    INTEGER,  INTENT(IN)    :: n, nd, rowptr(:), colind(:), diag(:), is_nd(:)
+    INTEGER,  INTENT(IN)    :: ug_ptr(:), ua_ptr(:), ug_k(:), ug_kk(:), ua_k(:), ua_kk(:)
+    REAL(dp), INTENT(INOUT) :: vs(:), vd(:, :)
+    REAL(dp) :: wd(nd, n), ws(n), alpha(nd)
+    INTEGER :: i, j, jj, kk, k, c, p
+
+    DO i = 1, n
+      IF (is_nd(i) == 0) THEN
+        DO jj = rowptr(i), rowptr(i+1)-1
+          k = colind(jj)
+          IF (is_nd(k) == 0) THEN
+            ws(k) = vs(jj)
+          ELSE
+            DO c = 1, nd
+              wd(c, k) = vd(c, jj)
+            END DO
+          END IF
+        END DO
+        DO jj = rowptr(i), diag(i)-1
+          j = colind(jj)
+          IF (is_nd(j) == 0) THEN
+            alpha(1) = ws(j) / vs(diag(j))
+            ws(j) = alpha(1)
+            DO kk = diag(j)+1, rowptr(j+1)-1
+              ws(colind(kk)) = ws(colind(kk)) - alpha(1) * vs(kk)
+            END DO
+          ELSE
+            DO c = 1, nd
+              alpha(c) = wd(c, j) / vd(c, diag(j))
+              wd(c, j) = alpha(c)
+            END DO
+            DO p = ua_ptr(j), ua_ptr(j+1)-1
+              k  = ua_k(p)
+              kk = ua_kk(p)
+              DO c = 1, nd
+                wd(c, k) = wd(c, k) - alpha(c) * vd(c, kk)
+              END DO
+            END DO
+            DO p = ug_ptr(j), ug_ptr(j+1)-1
+              k  = ug_k(p)
+              kk = ug_kk(p)
+              DO c = 1, nd
+                ws(k) = ws(k) - alpha(c) * vd(c, kk)
+              END DO
+            END DO
+          END IF
+        END DO
+        DO jj = rowptr(i), rowptr(i+1)-1
+          k = colind(jj)
+          IF (is_nd(k) == 0) THEN
+            vs(jj) = ws(k)
+          ELSE
+            DO c = 1, nd
+              vd(c, jj) = wd(c, k)
+            END DO
+          END IF
+        END DO
+      ELSE
+        DO jj = rowptr(i), rowptr(i+1)-1
+          k = colind(jj)
+          DO c = 1, nd
+            wd(c, k) = vd(c, jj)
+          END DO
+        END DO
+        DO jj = rowptr(i), diag(i)-1
+          j = colind(jj)
+          DO c = 1, nd
+            alpha(c) = wd(c, j) / vd(c, diag(j))
+            wd(c, j) = alpha(c)
+          END DO
+          DO kk = diag(j)+1, rowptr(j+1)-1
+            k = colind(kk)
+            DO c = 1, nd
+              wd(c, k) = wd(c, k) - alpha(c) * vd(c, kk)
+            END DO
+          END DO
+        END DO
+        DO jj = rowptr(i), rowptr(i+1)-1
+          k = colind(jj)
+          DO c = 1, nd
+            vd(c, jj) = wd(c, k)
+          END DO
+        END DO
+      END IF
+    END DO
+  END SUBROUTINE LU_Uniform_Kernel
   !
   !
   PURE SUBROUTINE SolveSparse(LU,rhs)

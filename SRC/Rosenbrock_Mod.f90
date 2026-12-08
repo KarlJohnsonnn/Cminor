@@ -17,7 +17,7 @@ MODULE Rosenbrock_Mod
   USE Kind_Mod,         ONLY: dp
   USE Sparse_Mod,       ONLY: SolveSparse, Miter, LU_Miter, Jac_CC, BAT, MATMUL_nD, OPERATOR(*), Miter_Classic, &
                             & Jacobian_CC_ValPtr, Jacobian_CT, Jacobian_TC, Jacobian_TT, Miter_Classic_ValPtr,  &
-                            & SetLUvaluesCL, SolveSparse_ValPtr, SparseLU_ValPtr, CSR_Matrix_T, Copy_CSR,       &
+                            & SetLUvaluesCL, SetLUvaluesEX, SolveSparse_ValPtr, SparseLU_Uniform, CSR_Matrix_T, Copy_CSR, &
                             & A, MULT_BAT_Rate_ValPtr, SparseLU, Jacobian_CC, Jacobian_parcel, SparseAdd, SparseID
   !
   USE Chemsys_Mod,      ONLY: nsr
@@ -28,13 +28,13 @@ MODULE Rosenbrock_Mod
                             & Diff2InternalEnergy, UpdateEmission, rhs_T_cond_and_parcel, rhs_rho, rhs_z,       &
                             & rhs_condensation, rhs_q_parcel
   !
-  USE Control_Mod,      ONLY: Out, Error_Est, ONE, aTolAll, ConcDataPrint, eps, Start_Timer, End_Timer, Tspan,  &
+  USE Control_Mod,      ONLY: Out, iNorm, ONE, aTolAll, ConcDataPrint, eps, Start_Timer, End_Timer, Tspan,  &
                             & FluxDataPrint, iStpConc, iStpFlux, mONE, Tspan_tot, TimeSetValues, m_parcel,      &
                             & RTolRow, StpConc, StpFlux, combustion, TimeConcWrite, TimeErrCalc, TimeFac,       &
                             & TimeJac, TimeFluxWrite, TimerJacobian, TimeRhsCalc, TimeSolve, ZERO, rho_parcel0, &
                             & AtolAqua, AtolGas, AtolTemp, maxStp, minStp, rTWO, maxErrorCounter, pressure, RH, &
                             & nDropletClasses, adiabatic_parcel, TimerNumeric, TimeNumeric,   &
-                            & Error_Species, nNcdfGas2, iNcdfGas2, nNcdfAqua2, iNcdfAqua2
+                            & Error_Species, nNcdfGas2, iNcdfGas2, nNcdfAqua2, iNcdfAqua2, EXTENDED
   !
   USE Reac_Mod,         ONLY: y_name, nspc, SCperm, nDIM, nDIM2, iGs, iGs2, iAs2, hasGasSpc, hasAquaSpc, iqEq,  &
                             & nspc2, rRho, rho, nreac2, nDIM, nreac, rNspc, iAqMassEq2, iTeq2, iqEq2, iRhoEq2,  &
@@ -69,7 +69,9 @@ MODULE Rosenbrock_Mod
   TYPE(RosenbrockMethod_T) :: ROS
 
   INTEGER(8), PRIVATE :: timerStart
-  REAL(dp), ALLOCATABLE :: rRate0(:), saveRate(:)
+  REAL(dp), ALLOCATABLE :: rRate0(:), saveRate(:), LUvalsFix(:), yEx(:)
+  ! Set by Integrate. Stage 1 then skips the Jacobian and the numeric LU.
+  LOGICAL :: reuse_lu_now = .FALSE.
 
   INTEGER, ALLOCATABLE :: LU_Perm(:), LU_Perm_ValPtr(:), w_InvColInd(:,:,:), &
                         & bPermu(:), bInvPermu(:), bPtr(:)
@@ -110,7 +112,11 @@ MODULE Rosenbrock_Mod
     INTEGER :: iStg
     REAL(dp) :: relres
 
-    ALLOCATE(rhs(nDIM2))
+    IF ( EXTENDED ) THEN
+      ALLOCATE(rhs(nreac + nspc))
+    ELSE
+      ALLOCATE(rhs(nDIM2))
+    END IF
     IF (.NOT. ALLOCATED(saveRate)) ALLOCATE(saveRate(nreac2))
 
     ! Initial settings
@@ -121,23 +127,33 @@ MODULE Rosenbrock_Mod
 
       IF ( iStg==1 ) THEN ! calculate Miter matrix, rhs and LU decomposition
 
-        CALL Assemble_Miter_and_First_Rhs_Classic(rhs, Y0, t, h)
-        ! --- LU - Decomposition ---
-        CALL Start_Timer(timerStart)
-        IF (nDropletClasses>1) THEN
-          CALL SparseLU_ValPtr( LU_Miter, w_InvColInd )
+        IF ( EXTENDED ) THEN
+          CALL Assemble_Extended(rhs, Y0, t, h, k, iStg)
         ELSE
-          CALL SparseLU( LU_Miter )
+          CALL Assemble_Miter_and_First_Rhs_Classic(rhs, Y0, t, h)
         END IF
-        CALL End_Timer(timerStart, TimeFac)
+        ! --- LU - Decomposition ---
+        IF ( .NOT. reuse_lu_now ) THEN
+          CALL Start_Timer(timerStart)
+          IF (nDropletClasses>1) THEN
+            CALL SparseLU_Uniform( LU_Miter )
+          ELSE
+            CALL SparseLU( LU_Miter )
+          END IF
+          CALL End_Timer(timerStart, TimeFac)
+        END IF
 
       ELSE ! IF (iStg>1): no Miter re-calculation, only rhs update
 
-        CALL Assemble_Interstitial_Rhs(rhs, Y0, t, h, k, iStg)
+        IF ( EXTENDED ) THEN
+          CALL Assemble_Extended(rhs, Y0, t, h, k, iStg)
+        ELSE
+          CALL Assemble_Interstitial_Rhs(rhs, Y0, t, h, k, iStg)
+        END IF
 
       END IF
 
-      IF ( iStg == 1 .AND. nDropletClasses == 1 .AND. Miter%m == nDIM2 ) THEN
+      IF ( iStg == 1 .AND. nDropletClasses == 1 .AND. Miter%m == nDIM2 .AND. .NOT. reuse_lu_now ) THEN
         IF ( .NOT. ALLOCATED(lu_rhs_stage1) ) ALLOCATE(lu_rhs_stage1(nDIM2))
         lu_rhs_stage1 = rhs
       END IF
@@ -151,7 +167,13 @@ MODULE Rosenbrock_Mod
       CALL End_Timer(timerStart, TimeSolve)
 
       ! write to k(:,iStg)
-      CALL Assign_Interstitial_State(k, rhs, iStg)
+      ! Species block of the extended solve is w; the stage increment is y*w.
+      ! yEx is the floored step state, the same y that sits on the species diagonal.
+      IF ( EXTENDED ) THEN
+        k(1:nspc, iStg) = yEx * rhs(nreac+1:nreac+nspc)
+      ELSE
+        CALL Assign_Interstitial_State(k, rhs, iStg)
+      END IF
 
       ! Miter is still I - h*gamma*J; the solve overwrites rhs, so the copy is the true right-hand side.
       IF ( iStg == 1 .AND. ALLOCATED(lu_rhs_stage1) ) THEN
@@ -255,6 +277,12 @@ MODULE Rosenbrock_Mod
 
     IF ( combustion ) THEN
       CALL Calculate_Heat_Sources(U, dUdT, cv, Y0(nDIM2), Y0(1:nspc2), dcvdT=dcvdT)
+    END IF
+
+    ! Held factor: the right-hand side is new, I - h*gamma*J is not.
+    IF ( reuse_lu_now ) THEN
+      CALL StreamWriteData(t, h, Rate, Y0)
+      RETURN
     END IF
 
     ! --- Update matrix procedure
@@ -405,7 +433,8 @@ MODULE Rosenbrock_Mod
     scalTol   = ONE / ( ATol + ymax*RTol )  ! scaling strategy
     e_n       = ABS( ynew - yhat ) * scalTol      ! local error est.
     !
-    ! error_est = 3 uses the same RMS as 2; only the step-size update changes.
+    ! iNorm = 1 is the maximum. 4 is the mean of squares (same acceptance as the RMS,
+    ! because E^2 <= 1 exactly when E <= 1). Anything else is the RMS.
     ! 'diag' is the KPP target set: BEGIN_DIAG species, one slot per droplet class.
     IF ( Error_Species == 'diag' ) THEN
       nerr = nNcdfGas2 + nNcdfAqua2
@@ -428,15 +457,19 @@ MODULE Rosenbrock_Mod
         END IF
       END DO
       ierr(1,1) = iworst
-      IF ( Error_Est == 1 ) THEN
+      IF ( iNorm == 1 ) THEN
         err = eworst
+      ELSE IF ( iNorm == 4 ) THEN
+        err = acc / REAL(nerr, dp)
       ELSE
         err = SQRT( acc / REAL(nerr, dp) )
       END IF
     ELSE
       ierr(1,1) = MAXLOC( e_n , 1 )
-      IF ( Error_Est == 1 ) THEN
+      IF ( iNorm == 1 ) THEN
         err = MAXVAL( e_n )
+      ELSE IF ( iNorm == 4 ) THEN
+        err = SUM( e_n*e_n ) * rNspc
       ELSE
         err = SQRT( SUM( e_n*e_n ) * rNspc )
       END IF
@@ -446,6 +479,59 @@ MODULE Rosenbrock_Mod
     !
   END SUBROUTINE ERROR
 
+
+  SUBROUTINE Assemble_Extended(rhs, Y0, t, h, k, iStg)
+    REAL(dp) :: rhs(:)
+    REAL(dp), INTENT(IN) :: Y0(nDIM2), t, h
+    REAL(dp) :: k( nDIM2 , ROS%nStage )
+    INTEGER :: iStg
+
+    REAL(dp) :: tt, Y(nDIM2), Rate(nreac2), Emiss(nspc2), fRhs(nspc)
+    INTEGER :: jStg
+
+    IF ( iStg == 1 ) THEN
+      Y = MAX( ABS(Y0) , eps ) * SIGN( ONE , Y0 )
+      CALL ReactionRates( t , Y , Rate )
+      saveRate = Rate
+      ! TODO: zero-rate rows. Floor keeps 1/r finite; classic stores r=0 in J.
+      Rate(1:nreac) = MAX( ABS(Rate(1:nreac)) , eps ) * SIGN( ONE , Rate(1:nreac) )
+      IF ( .NOT. ALLOCATED(rRate0) ) ALLOCATE(rRate0(nreac))
+      IF ( .NOT. ALLOCATED(yEx) ) ALLOCATE(yEx(nspc))
+      rRate0 = ONE / Rate(1:nreac)
+      yEx    = Y(1:nspc)
+      CALL UpdateEmission(Emiss, Y)
+
+      CALL Start_Timer(timerStart)
+      CALL SetLUvaluesEX( LU_Miter , rRate0 , yEx/h , LUvalsFix )
+      CALL End_Timer(timerStart, TimeSetValues)
+
+      rhs(1:nreac) = mONE
+      rhs(nreac+1:nreac+nspc) = Emiss(1:nspc)
+      CALL StreamWriteData(t, h, saveRate, Y0)
+    ELSE
+      tt = t + ROS%Asum(iStg) * h
+      Y  = Y0
+      DO jStg = 1 , iStg-1
+        Y = Y + ROS%a(iStg,jStg) * k(:,jStg)
+      END DO
+      IF ( ROS%useOldRate(iStg) ) THEN
+        Rate = saveRate
+      ELSE
+        CALL ReactionRates( tt , Y , Rate )
+      END IF
+      saveRate = Rate
+      CALL UpdateEmission(Emiss, Y)
+
+      CALL Start_Timer(timerStart)
+      fRhs = ZERO
+      DO jStg = 1 , iStg-1
+        fRhs = fRhs + ROS%C(iStg,jStg) * k(1:nspc,jStg)
+      END DO
+      rhs(1:nreac) = -rRate0 * Rate(1:nreac)
+      rhs(nreac+1:nreac+nspc) = Emiss(1:nspc) + fRhs / h
+      CALL End_Timer(timerStart, TimeRhsCalc)
+    END IF
+  END SUBROUTINE Assemble_Extended
 
   SUBROUTINE Assign_Interstitial_State(k, rhs, iStg)
     REAL(dp) :: k( nDIM2 , ROS%nStage ), rhs(:)
@@ -515,6 +601,10 @@ MODULE Rosenbrock_Mod
         INCLUDE 'METHODS/Ros34PW2.ros'
       CASE ('Ros34PW3')      
         INCLUDE 'METHODS/Ros34PW3.ros'
+      CASE ('ROS3PL')
+        INCLUDE 'METHODS/ROS3PL.ros'
+      CASE ('RODASP')
+        INCLUDE 'METHODS/RODASP.ros'
       CASE ('Rodas3')  
         INCLUDE 'METHODS/Rodas3.ros'
       CASE ('TSRosW2P')      

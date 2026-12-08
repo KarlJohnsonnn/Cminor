@@ -39,6 +39,7 @@ MODULE Cminor_Driver_Mod
   USE Sparse_Mod,       ONLY: SymbLU_SpRowColD_M, CSR_Matrix_T, SpRowColD_T, A, B, SparseAdd,   &
                             & BA, BAT, SparseID, RowColD_to_CSR, Miter, LU_Miter, Jac_CC,       &
                             & CSR_to_SpRowColD, BuildSymbolicClassicMatrix,                    &
+                            & BuildSymbolicExtendedMatrix,                                 &
                             & CSR_2_Empty_ValPtr, Free_Matrix_CSR, Free_SpRowColD, SymbolicAdd, &
                             & Get_LU_Permutation, Get_ValPtr_Permutations, Jacobian_CC_ValPtr,  &
                             & SymbLU_SpRowColD, SymbolicMult, TransposeSparse,                  &
@@ -51,7 +52,7 @@ MODULE Cminor_Driver_Mod
   USE Integration_Mod,  ONLY: Integrate
 
   USE Rosenbrock_Mod,   ONLY: SetRosenbrockMethod, ROS, LU_Perm, LU_Perm_ValPtr, w_InvColInd,   &
-                            & bPermu, bInvPermu, bPtr, InitialStepSize
+                            & bPermu, bInvPermu, bPtr, InitialStepSize, LUvalsFix
 
   USE Control_Mod,      ONLY: nD_spc, Tspan, ZERO, clock_rate, clock_maxcount, SysUnit,         &
                             & TimeSymbolic, TimeNetCDF, Timer_Finish, Start_Timer, End_Timer,   &
@@ -65,7 +66,7 @@ MODULE Cminor_Driver_Mod
                             & DataUnit, DataFile, ConcUnit, ConcFile, TimerNetCDF, Timer_Read,  &
                             & ConcMetaUnit, ConcMetaFile, ConcDataPrint, ChemUnit, AtolTemp,    &
                             & AtolAqua, ChemFile, Time_Finish, Time_Read, TimerSymbolic, RH,    &
-                            & Reduction, ReduceOnly
+                            & Reduction, ReduceOnly, EXTENDED
 #ifdef ISSA
   USE ISSA_Reduce_Mod, ONLY: RunISSAReduction
 #endif
@@ -118,7 +119,9 @@ CONTAINS
 
   SUBROUTINE cminor_initialize(run_path)
     CHARACTER(*), INTENT(IN) :: run_path
-    INTEGER :: i, j, jj
+    INTEGER :: i, j, jj, dump_iu, dump_n, dump_nnz
+    CHARACTER(512) :: dump_lu
+    INTEGER, ALLOCATABLE :: dump_len(:), dump_ndflag(:)
 
     CALL SYSTEM_CLOCK(count_rate = clock_rate)
     CALL SYSTEM_CLOCK(count_max  = clock_maxcount)
@@ -348,7 +351,15 @@ CONTAINS
 
     !--- box Rosenbrock LU only (Mode 1 keeps host GS/LU) --------------
     CALL SetRosenbrockMethod( ROS , ODEsolver )
-    CALL BuildSymbolicClassicMatrix( Miter, Jac_CC )
+    IF ( EXTENDED ) THEN
+      IF ( nDropletClasses > 1 .OR. combustion .OR. adiabatic_parcel ) THEN
+        WRITE(*,*) '  LinAlg=ex: one droplet class, gas box only (no parcel, no combustion).'
+        STOP
+      END IF
+      CALL BuildSymbolicExtendedMatrix( Miter, A, BAT, ROS%ga )
+    ELSE
+      CALL BuildSymbolicClassicMatrix( Miter, Jac_CC )
+    END IF
 
     !--- BEGIN Init_Symbolic_LU ---
     temp_LU_Dec = CSR_to_SpRowColD(Miter)
@@ -368,14 +379,57 @@ CONTAINS
     ELSE
       ALLOCATE(PivOrder(temp_LU_Dec%n))
       PivOrder = -90
-      PivOrder(1:nDIM) = [(i , i = 1, nDIM )]
+      IF ( EXTENDED ) THEN
+        PivOrder(1:temp_LU_Dec%n) = [(i , i = 1, temp_LU_Dec%n )]
+      ELSE
+        PivOrder(1:nDIM) = [(i , i = 1, nDIM )]
+      END IF
       CALL SymbLU_SpRowColD(temp_LU_Dec , PivOrder)
     END IF
 
     LU_Miter = RowColD_to_CSR( temp_LU_Dec )
     CALL Get_LU_Permutation( LU_Perm, LU_Miter, Miter )
-    CALL Get_ValPtr_Permutations(  LU_Perm_ValPtr, w_InvColInd, bPermu, bInvPermu, bPtr, &
-                                  &  LU_Miter, Miter, LU_Perm, nDropletClasses, nDIM2)
+    ! CMINOR_DUMP_LU=path writes the symbolic LU plus per-nonzero lengths, then stops.
+    ! Lengths come from nD_spc(InvPer). w_InvColInd is not allocated.
+    CALL GET_ENVIRONMENT_VARIABLE('CMINOR_DUMP_LU', dump_lu)
+    IF (LEN_TRIM(dump_lu) > 0) THEN
+      dump_n = LU_Miter%n
+      dump_nnz = LU_Miter%RowPtr(dump_n+1) - 1
+      ALLOCATE(dump_ndflag(dump_n), dump_len(dump_nnz))
+      DO i = 1, dump_n
+        dump_ndflag(i) = MERGE(1, 0, nD_spc(LU_Miter%InvPer(i)))
+      END DO
+      DO i = 1, dump_n
+        DO jj = LU_Miter%RowPtr(i), LU_Miter%RowPtr(i+1)-1
+          j = LU_Miter%ColInd(jj)
+          IF (dump_ndflag(i) == 1 .OR. dump_ndflag(j) == 1) THEN
+            dump_len(jj) = nDropletClasses
+          ELSE
+            dump_len(jj) = 1
+          END IF
+        END DO
+      END DO
+      OPEN(NEWUNIT=dump_iu, FILE=TRIM(dump_lu), ACCESS='STREAM', FORM='UNFORMATTED', STATUS='REPLACE')
+      WRITE(dump_iu) dump_n, dump_nnz
+      WRITE(dump_iu) LU_Miter%RowPtr(1:dump_n+1)
+      WRITE(dump_iu) LU_Miter%ColInd(1:dump_nnz)
+      WRITE(dump_iu) LU_Miter%DiagPtr(1:dump_n)
+      WRITE(dump_iu) nDropletClasses
+      WRITE(dump_iu) dump_ndflag
+      WRITE(dump_iu) dump_len
+      CLOSE(dump_iu)
+      WRITE(*,*) 'LU pattern dumped: n=', dump_n, ' nnz=', dump_nnz, &
+               & ' nd=', nDropletClasses, ' nlen1=', COUNT(dump_len == 1), &
+               & ' nlend=', COUNT(dump_len == nDropletClasses)
+      STOP
+    END IF
+    ! ValPtr rebuilds LU%Val for droplet classes and would drop the extended diagonals.
+    IF ( EXTENDED ) THEN
+      LUvalsFix = LU_Miter%Val
+    ELSE
+      CALL Get_ValPtr_Permutations(  LU_Perm_ValPtr, w_InvColInd, bPermu, bInvPermu, bPtr, &
+                                    &  LU_Miter, Miter, LU_Perm, nDropletClasses, nDIM2)
+    END IF
     !--- END Init_Symbolic_LU ---
     WRITE(*,*) 'done'
     WRITE(*,*)

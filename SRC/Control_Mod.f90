@@ -101,17 +101,25 @@
 &              , ReduceOnly         & ! skip integration; ISSA on existing flux files (FluxLabel)
 &              , Lumping              ! species lumping of chemical system
 
-      ! 1 = maximum norm, 2 = RMS, 3 = Gustafsson PI controller on the RMS.
+      ! Norm of the scaled local error. Decoded with Error_Ctrl into iNorm.
+      ! 1 = maximum, 2 = RMS, 3 = legacy RMS + PI, 4 = mean of squares.
       INTEGER :: Error_Est = 2
+      ! Step update. 0 = legacy map from Error_Est. 1 = Cminor, 2 = PI, 3 = KPP.
+      INTEGER :: Error_Ctrl = 0
+      ! Filled in InitRun.  iNorm: 1 max, 2 RMS, 4 mean of squares.
+      ! iCtrl: 1 Cminor, 2 PI, 3 KPP.
+      INTEGER :: iNorm = 2
+      INTEGER :: iCtrl = 1
       ! 'all' = every component; 'diag' = BEGIN_DIAG species only (KPP target set).
       CHARACTER(8) :: Error_Species = 'all'
-      ! PI gains. The step exponents are these coefficients times 1/(order+1).
-      ! Defaults are Gustafsson's (0.7, 0.4) with KPP's safety and step-factor bounds.
+      ! Shared by the PI update and the KPP clip. PI exponents are these
+      ! coefficients times 1/(order+1). KPP uses 1/order and FacRej below.
       REAL(dp) :: Error_PI_Safe  = 0.9_dp
       REAL(dp) :: Error_PI_Alpha = 0.7_dp
       REAL(dp) :: Error_PI_Beta  = 0.4_dp
       REAL(dp) :: Error_PI_FMin  = 0.2_dp
       REAL(dp) :: Error_PI_FMax  = 6.0_dp
+      REAL(dp) :: Error_KPP_Rej  = 0.1_dp
     
 !--- Output of reaction fluxes/concentrations/life times
       REAL(dp)                    :: StpFlux  & ! time interval to capture flux
@@ -238,6 +246,15 @@
 &               , AtolRho          ! Absolute tolerance for parcel density
 
       LOGICAL  :: Ordering     ! default = .TRUE. (Markowitz)
+
+      ! 'cl' classic Jacobian, 'ex' extended reaction-space matrix
+      CHARACTER(2) :: LinAlg = 'cl'
+      LOGICAL :: CLASSIC  = .TRUE.
+      LOGICAL :: EXTENDED = .FALSE.
+      ! 1: Ros34PW2 holds h and the classic LU unless the controller, a rejection,
+      ! sunrise/sunset, or an LWC ramp asks for a new factor.
+      INTEGER  :: LUReuse = 0
+      REAL(dp) :: LUReuseFac = 1.3_dp
 
       REAL(dp), ALLOCATABLE :: ATolAll(:)
 

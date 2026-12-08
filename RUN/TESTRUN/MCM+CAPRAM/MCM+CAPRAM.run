@@ -27,7 +27,22 @@
   RtolROW  = 1.0d-4
   AtolGas  = 1.0d-5
   AtolAqua = 1.0d-5
+  ! Error_Est is the norm of the scaled local error:
+  !   1  maximum
+  !   2  RMS. With Error_Ctrl=0 this is the Cminor step update.
+  !   3  legacy: RMS and the PI update (same as Error_Est=2, Error_Ctrl=2)
+  !   4  mean of squares. Acceptance matches the RMS, because E^2<=1 iff E<=1.
+  ! Error_Ctrl is the replacement for h:
+  !   0  legacy map from Error_Est
+  !   1  Cminor: h/(1.25*err^(1/(order+1))), and double h when that factor exceeds 2.
+  !      A rejection uses h*max(0.1, 0.8*err^(-1/(order+1))).
+  !   2  Gustafsson PI. Gains Error_PI_Alpha, Error_PI_Beta; clip Error_PI_FMin..FMax;
+  !      safety Error_PI_Safe.
+  !   3  KPP: h*clip(Error_PI_Safe/err^(1/order), Error_PI_FMin, Error_PI_FMax).
+  !      The step after a rejection does not grow. After two rejections in a row,
+  !      h*Error_KPP_Rej. The exponent is 1/order, not 1/(order+1).
   Error_Est = 2
+  Error_Ctrl = 0
   minStp  = 1.0d-30
   maxStp  = -1.0d0
   ODEsolver = 'METHODS/Rodas3.ros'

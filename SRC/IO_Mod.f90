@@ -46,8 +46,9 @@ MODULE IO_Mod
   !
   SUBROUTINE Print_Run_Param()
     USE Control_Mod, ONLY: Simulation, SysFile, NetcdfFile, InitFile, ODEsolver, RtolROW &
-    &                    , AtolGas, AtolAqua, AtolTemp, combustion, Error_Est, Error_Species &
-    &                    , Ordering, ATolWaterMass, ATolq, ATolz, ATolRho, adiabatic_parcel
+    &                    , AtolGas, AtolAqua, AtolTemp, combustion, iNorm, iCtrl, Error_Species &
+    &                    , Ordering, ATolWaterMass, ATolq, ATolz, ATolRho, adiabatic_parcel &
+    &                    , EXTENDED, LUReuse, LUReuseFac, iDate
     !
     USE Reac_Mod,    ONLY: ns_AQUA
 
@@ -65,12 +66,28 @@ MODULE IO_Mod
       END IF
       WRITE(*,777)   '    Initial value file:    '//TRIM(InitFile)
       WRITE(*,777)   '    ODE solver:            '//TRIM(ODEsolver)
-      IF (Error_Est==1) THEN
-        WRITE(*,777)   '    Error Estimation:      Maximum Norm'
-      ELSE IF (Error_Est==3) THEN
-        WRITE(*,777)   '    Error Estimation:      PI controller on RMS'
+      WRITE(*,'(10X,A,I6.6)') '    Photolysis date:       ', iDate
+      IF ( EXTENDED ) THEN
+        WRITE(*,777)   '    Linear algebra:        Extended'
       ELSE
-        WRITE(*,777)   '    Error Estimation:      RMS'
+        WRITE(*,777)   '    Linear algebra:        Classic'
+      END IF
+      IF ( LUReuse == 1 ) THEN
+        WRITE(*,'(10X,A,F4.2)') '    LU reuse:              hold h within ', LUReuseFac
+      END IF
+      IF (iNorm==1) THEN
+        WRITE(*,777)   '    Error norm:            Maximum'
+      ELSE IF (iNorm==4) THEN
+        WRITE(*,777)   '    Error norm:            Mean of squares'
+      ELSE
+        WRITE(*,777)   '    Error norm:            RMS'
+      END IF
+      IF (iCtrl==2) THEN
+        WRITE(*,777)   '    Step update:           Gustafsson PI'
+      ELSE IF (iCtrl==3) THEN
+        WRITE(*,777)   '    Step update:           KPP'
+      ELSE
+        WRITE(*,777)   '    Step update:           Cminor'
       END IF
       IF (Error_Species=='diag') THEN
         WRITE(*,777)   '    Error species:         BEGIN_DIAG'
@@ -106,9 +123,9 @@ MODULE IO_Mod
     USE Control_Mod, ONLY: Time_Read, TimeRates, TimeSymbolic, TimeIntegration, TimeFac, &
                          & TimeSolve, TimeJac, Time_Finish, TimeNetCDF, TimeErrCalc,    &
                          & TimeRhsCalc, TimeFluxWrite, TimeConcWrite, TimeSetValues,     &
-                         & Out, ConcDataPrint, FluxDataPrint
+                         & TimeNumeric, Out, ConcDataPrint, FluxDataPrint
     !
-    CHARACTER(8) :: unit(14)
+    CHARACTER(8) :: unit(15)
     !
     TimeIntegration = TimeIntegration - TimeNetCDF - TimeFluxWrite - TimeConcWrite
 
@@ -126,6 +143,7 @@ MODULE IO_Mod
     CALL ConvertTime(TimeIntegration,unit(12)(:))
     CALL ConvertTime(Time_Finish,unit(13)(:))
     CALL ConvertTime(TimeSetValues,unit(14)(:))
+    CALL ConvertTime(TimeNumeric,unit(15)(:))
     !
     299 format(10X,A,3X,F9.5,A)
     298 format(10X,A,3X,I10)
@@ -149,6 +167,7 @@ MODULE IO_Mod
     IF (ConcDataPrint) WRITE(*,299) '    writing conc-dataset    =', TimeConcWrite,unit(5) ; WRITE(*,*)
     WRITE(*,299) '            factorization   =', TimeFac  ,unit(6)
     WRITE(*,299) '          + right-hand side =', TimeRhsCalc  ,unit(7)
+    WRITE(*,299) '            incl. BAT*Rate  =', TimeNumeric ,unit(15)
     WRITE(*,299) '          + set LU values   =', TimeSetValues  ,unit(14)
     WRITE(*,299) '          + linear systems  =', TimeSolve,unit(8)
     WRITE(*,299) '          + reaction rates  =', TimeRates,unit(9)
