@@ -120,13 +120,14 @@ endif
 ISSA_DIR = EXTERNALS/cminor-issa/SRC
 ISSA_SRCS = $(ISSA_DIR)/issa_flux_io.f90 \
             $(ISSA_DIR)/issa_graph_tools.f90 \
+            $(ISSA_DIR)/issa_drgep.f90 \
             $(ISSA_DIR)/issa_reduce.f90
 ISSA_PRESENT := $(wildcard $(ISSA_DIR)/issa_reduce.f90)
 ifneq ($(ISSA_PRESENT),)
   FFLAGS_OPT += -DISSA
   FFLAGS_DBG += -DISSA
-  ISSA_OBJS_OPT = $(LIB_DIR)/issa_flux_io.o $(LIB_DIR)/issa_graph_tools.o $(LIB_DIR)/issa_reduce.o
-  ISSA_OBJS_DBG = $(LIB_DBG_DIR)/issa_flux_io.o $(LIB_DBG_DIR)/issa_graph_tools.o $(LIB_DBG_DIR)/issa_reduce.o
+  ISSA_OBJS_OPT = $(LIB_DIR)/issa_flux_io.o $(LIB_DIR)/issa_graph_tools.o $(LIB_DIR)/issa_drgep.o $(LIB_DIR)/issa_reduce.o
+  ISSA_OBJS_DBG = $(LIB_DBG_DIR)/issa_flux_io.o $(LIB_DBG_DIR)/issa_graph_tools.o $(LIB_DBG_DIR)/issa_drgep.o $(LIB_DBG_DIR)/issa_reduce.o
 else
   ISSA_OBJS_OPT =
   ISSA_OBJS_DBG =
@@ -190,7 +191,10 @@ $(LIB_DIR)/issa_flux_io.o: $(ISSA_DIR)/issa_flux_io.f90 | $(LIB_DIR)
 $(LIB_DIR)/issa_graph_tools.o: $(ISSA_DIR)/issa_graph_tools.f90 $(LIB_DIR)/issa_flux_io.o | $(LIB_DIR)
 	$(FC) $(FFLAGS_FREE) $(FFLAGS_OPT) $(INCLUDES_OPT) -c $< -o $@
 
-$(LIB_DIR)/issa_reduce.o: $(ISSA_DIR)/issa_reduce.f90 $(LIB_DIR)/issa_graph_tools.o | $(LIB_DIR)
+$(LIB_DIR)/issa_drgep.o: $(ISSA_DIR)/issa_drgep.f90 $(LIB_DIR)/issa_graph_tools.o | $(LIB_DIR)
+	$(FC) $(FFLAGS_FREE) $(FFLAGS_OPT) $(INCLUDES_OPT) -c $< -o $@
+
+$(LIB_DIR)/issa_reduce.o: $(ISSA_DIR)/issa_reduce.f90 $(LIB_DIR)/issa_drgep.o | $(LIB_DIR)
 	$(FC) $(FFLAGS_FREE) $(FFLAGS_OPT) $(INCLUDES_OPT) -c $< -o $@
 
 $(LIB_DBG_DIR)/issa_flux_io.o: $(ISSA_DIR)/issa_flux_io.f90 | $(LIB_DBG_DIR)
@@ -199,7 +203,10 @@ $(LIB_DBG_DIR)/issa_flux_io.o: $(ISSA_DIR)/issa_flux_io.f90 | $(LIB_DBG_DIR)
 $(LIB_DBG_DIR)/issa_graph_tools.o: $(ISSA_DIR)/issa_graph_tools.f90 $(LIB_DBG_DIR)/issa_flux_io.o | $(LIB_DBG_DIR)
 	$(FC) $(FFLAGS_FREE) $(FFLAGS_DBG) $(INCLUDES_DBG) -c $< -o $@
 
-$(LIB_DBG_DIR)/issa_reduce.o: $(ISSA_DIR)/issa_reduce.f90 $(LIB_DBG_DIR)/issa_graph_tools.o | $(LIB_DBG_DIR)
+$(LIB_DBG_DIR)/issa_drgep.o: $(ISSA_DIR)/issa_drgep.f90 $(LIB_DBG_DIR)/issa_graph_tools.o | $(LIB_DBG_DIR)
+	$(FC) $(FFLAGS_FREE) $(FFLAGS_DBG) $(INCLUDES_DBG) -c $< -o $@
+
+$(LIB_DBG_DIR)/issa_reduce.o: $(ISSA_DIR)/issa_reduce.f90 $(LIB_DBG_DIR)/issa_drgep.o | $(LIB_DBG_DIR)
 	$(FC) $(FFLAGS_FREE) $(FFLAGS_DBG) $(INCLUDES_DBG) -c $< -o $@
 
 $(LIB_DIR)/issa_reduce_main.o: EXTERNALS/cminor-issa/issa_reduce_main.f90 $(LIB_DIR)/issa_reduce.o | $(LIB_DIR)

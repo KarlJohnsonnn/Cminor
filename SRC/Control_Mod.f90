@@ -138,6 +138,12 @@
       INTEGER  :: IssaCycleOwnSpecies = 0   ! 0 = every cyclic group is a valuation group for every species;
                                             !     1 = only for the species on its own cycle; for the other species
                                             !     its reactions are valued with the non-cyclic remainder
+      INTEGER  :: IssaDrgep = 0             ! 0 = off; 1 = after the ISSA screening remove every reaction with a
+                                            !     species whose DRGEP coefficient is below IssaDrgepLimit;
+                                            !     2 = DRGEP alone (no ISSA screening)
+      REAL(dp) :: IssaDrgepLimit = 1.0e-3_dp ! threshold of the overall DRGEP interaction coefficient
+      INTEGER  :: IssaDrgepStride = 12      ! every N-th rate record of the analysis window is used
+      INTEGER  :: IssaDrgepNReac = 0        ! IssaDrgep = 2: N > 0 sets the threshold so that about N reactions remain
 
 !-----------------------------------------------------------------
 !---  Times

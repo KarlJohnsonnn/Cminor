@@ -32,6 +32,7 @@ MODULE InitRoutines_Mod
                            & IssaEps_Red, IssaRed_TStart, IssaRed_TEnd, IssaNScreenWindows, &
                            & IssaPairMean, IssaSlideLen, IssaSinkClosure, IssaNetReversible, IssaPoolValuation, &
                            & IssaImplicitHp, IssaCycleOwnSpecies, &
+                           & IssaDrgep, IssaDrgepLimit, IssaDrgepStride, IssaDrgepNReac, &
                            & Error_Species, Error_PI_Safe, Error_PI_Alpha,      &
                            & Error_PI_Beta, Error_PI_FMin, Error_PI_FMax
 
@@ -118,7 +119,11 @@ MODULE InitRoutines_Mod
       &                    IssaNetReversible, &
       &                    IssaPoolValuation, &
       &                    IssaImplicitHp, &
-      &                    IssaCycleOwnSpecies
+      &                    IssaCycleOwnSpecies, &
+      &                    IssaDrgep, &
+      &                    IssaDrgepLimit, &
+      &                    IssaDrgepStride, &
+      &                    IssaDrgepNReac
 
 !
 !===================================================================
@@ -382,6 +387,10 @@ MODULE InitRoutines_Mod
       IssaPoolValuation = 0
       IssaImplicitHp = 0
       IssaCycleOwnSpecies = 0
+      IssaDrgep = 0
+      IssaDrgepLimit = 1.0e-3_dp
+      IssaDrgepStride = 12
+      IssaDrgepNReac = 0
       READ(RunUnit,ISSA_RED,IOSTAT=io_stat,IOMSG=io_msg)
       ! io_stat < 0 = end-of-file or namelist not present: optional, ignore.
       ! io_stat > 0 = real parse error.
