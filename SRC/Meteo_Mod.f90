@@ -251,78 +251,51 @@ CONTAINS
   END FUNCTION UpdateSun
     
   FUNCTION Set_pseudoLWCbounds() RESULT(bounds)
-    USE Control_Mod, ONLY: tBegin, HOUR
+    USE Control_Mod, ONLY: HOUR
     REAL(dp) :: bounds(6)
-    ! --- set cloud intervall
-    bounds(1) = tBegin * HOUR 
-    bounds(2) = bounds(1) + 1.00_dp * HOUR
-    bounds(3) = bounds(2) + 0.25_dp * HOUR
-    bounds(4) = bounds(3) + 9.50_dp * HOUR
-    bounds(5) = bounds(4) + 0.25_dp * HOUR
-    bounds(6) = bounds(5) + 1.00_dp * HOUR
-    ! alternative bounds
-    !bounds(1) = tBegin * HOUR 
-    !bounds(2) = bounds(1) + 2.00_dp * HOUR
-    !bounds(3) = bounds(2) + 2.00_dp * HOUR
-    !bounds(4) = bounds(3) + 4.00_dp * HOUR
-    !bounds(5) = bounds(4) + 2.00_dp * HOUR
-    !bounds(6) = bounds(5) + 2.00_dp * HOUR
+    ! Period only. The three clouds live in pseudoLWC, not in these knots.
+    bounds = 0.0_dp
+    bounds(6) = 24.0_dp * HOUR
   END FUNCTION Set_pseudoLWCbounds
 
   FUNCTION pseudoLWC(RealTime)  RESULT(LWC)
     USE Kind_Mod,     ONLY: dp
-    USE Control_Mod,  ONLY: constLWC, LWCLevelmin, LWCLevelmax
+    USE Control_Mod,  ONLY: constLWC, LWCLevelmin, LWCLevelmax, HOUR, LWCconst
 
     REAL(dp) :: LWC
     REAL(dp) :: RealTime
-    REAL(dp) :: Time
+    REAL(dp) :: t_h, lwc_lo, lwc_hi, w, wi, ramp_h
+    REAL(dp) :: t0(3), t1(3)
+    INTEGER  :: i
     !
-    !         LWC
-    !           /|\       fake LWC function (periodically)
-    !            |
-    !            |
-    ! maxlwclvl _|_ _ _ ____             ____
-    !            |     /|  |\           /    \
-    !            |    /      \         /      \
-    !            |   /  |  |  \       /        \
-    !            |  /          \     /          \
-    ! minlwclvl _|_/    |  |    \___/            \__...... 
-    !------------+----------------------------------------------->
-    !            | |    |  |    | |                               Time
-    !     LWCb   1 2    3  4    5 6
-    !
+    ! Run files swap the English names: the larger bound is in cloud.
+    ! 24 h cycle. Night stays two short trapezoids, 2--3 h and 22--23 h.
+    ! Daytime is one noon plateau, 9--13 h: the sunlit edges at 8.95 h and
+    ! 13.05 h are the outer ramps of that single window.
+    ! 0.05 h ramps: a hard LWC step stalled Rosenbrock at cloud onset.
     IF ( constLWC ) THEN
-      ! Constant LWC level 
       LWC = LWCconst
-    ELSE
-      ! calculate LWC level
-      Time = MODULO(RealTime,LWCb(6))
-      !
-      LWC = LwcLevelmin
-
-      ! --- Constant minimum LWC level
-      IF     (LWCb(1)<=Time.AND.Time<LWCb(2)) THEN
-        LWC = LwcLevelmin
-
-      ! --- linear increase of LWC level till maximum
-      ELSEIF (LWCb(2)<=Time.AND.Time<LWCb(3)) THEN
-        LWC = (Time-LWCb(2))/(LWCb(3)-LWCb(2))*LwcLevelmax  +  &
-        &     (LWCb(3)-Time)/(LWCb(3)-LWCb(2))*LwcLevelmin
-
-      ! --- Constant maximum LWC level
-      ELSEIF (LWCb(3)<=Time.AND.Time<LWCb(4)) THEN
-        LWC = LwcLevelmax
-
-      ! --- linear decrease of LWC level till minimum
-      ELSEIF (LWCb(4)<=Time.AND.Time<LWCb(5)) THEN
-        LWC = (Time-LWCb(4))/(LWCb(5)-LWCb(4))*LwcLevelmin  +  &
-        &     (LWCb(5)-Time)/(LWCb(5)-LWCb(4))*LwcLevelmax
-
-      ! --- Constant minium LWC level
-      ELSEIF (LWCb(5)<=Time.AND.Time<=LWCb(6)) THEN
-        LWC = LwcLevelmin
-      END IF
+      RETURN
     END IF
+    lwc_lo = MIN(LWCLevelmin, LWCLevelmax)
+    lwc_hi = MAX(LWCLevelmin, LWCLevelmax)
+    t_h = MODULO(RealTime, 24.0_dp * HOUR) / HOUR
+    ramp_h = 0.05_dp
+    t0 = (/ 2.0_dp,  9.0_dp, 22.0_dp /)
+    t1 = (/ 3.0_dp, 13.0_dp, 23.0_dp /)
+    w = 0.0_dp
+    DO i = 1, 3
+      wi = 0.0_dp
+      IF (t_h >= t0(i) - ramp_h .AND. t_h < t0(i)) THEN
+        wi = (t_h - (t0(i) - ramp_h)) / ramp_h
+      ELSE IF (t_h >= t0(i) .AND. t_h < t1(i)) THEN
+        wi = 1.0_dp
+      ELSE IF (t_h >= t1(i) .AND. t_h < t1(i) + ramp_h) THEN
+        wi = 1.0_dp - (t_h - t1(i)) / ramp_h
+      END IF
+      IF (wi > w) w = wi
+    END DO
+    LWC = lwc_lo + w * (lwc_hi - lwc_lo)
   END FUNCTION
 
   ! turn total lwc into an array of lwcs for each droplet class
